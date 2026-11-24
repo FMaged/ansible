@@ -1,0 +1,11 @@
+---
+argument_specs:
+  main:
+    short_description: Install and enable Docker Engine with Buildx and Compose
+    options:
+      docker_engine_repository_url:
+        type: str
+        description: Docker apt repository URL, with its signing key available at the gpg path.
+      docker_engine_repository_suite:
+        type: str
+        description: Distribution codename used for Docker packages.

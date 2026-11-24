@@ -1,0 +1,15 @@
+---
+gitlab_servers:
+  hosts:
+    gitlab:
+      ansible_host: gitlab.example.com
+  vars:
+    ansible_user: deploy
+    gitlab_patch_action: discover
+    gitlab_patch_readiness_url: ""
+    gitlab_patch_expected_version: ""
+    gitlab_patch_target_version: ""
+    gitlab_patch_snapshot_reference: ""
+    gitlab_patch_advisory_urls: []
+    gitlab_patch_upgrade_path_url: ""
+    gitlab_patch_upgrade_path: []

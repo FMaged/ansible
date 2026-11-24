@@ -1,0 +1,43 @@
+---
+- name: Initialize diagnostic observations
+  ansible.builtin.set_fact:
+    gitlab_patch_observations: {}
+
+- name: Record diagnostic output and errors
+  ansible.builtin.set_fact:
+    gitlab_patch_observations: >-
+      {{ gitlab_patch_observations | combine({item.item.name: {
+        'command_succeeded': (item.rc | default(-1) == 0),
+        'return_code': item.rc | default(-1),
+        'output': item.stdout_lines | default([]),
+        'error': item.stderr_lines | default([]),
+        'message': item.msg | default('')
+      }}) }}
+  loop: "{{ gitlab_patch_diagnostics.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Build the GitLab discovery report
+  ansible.builtin.set_fact:
+    gitlab_patch_report:
+      host: "{{ inventory_hostname }}"
+      os: "{{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+      architecture: "{{ ansible_facts['architecture'] }}"
+      package: "{{ gitlab_patch_package_name }}"
+      installed_package_version: "{{ gitlab_patch_package_version }}"
+      installed_gitlab_release: "{{ gitlab_patch_release_version }}"
+      observations: "{{ gitlab_patch_observations }}"
+      readiness:
+        checked: "{{ gitlab_patch_readiness_url | length > 0 }}"
+        http_status: "{{ gitlab_patch_readiness.status | default(-1) }}"
+        message: "{{ gitlab_patch_readiness.msg | default('Not requested; configure gitlab_patch_readiness_url to enable.') }}"
+      assessment:
+        apt_metadata: Existing local cache only; freshness has not been verified.
+        security: CVE applicability and fixed versions have not been assessed.
+        migrations: Review the output; command success alone does not mean migrations are complete.
+        recovery: Backups and restore procedures have not been verified.
+        upgrade: No target release selected and no upgrade performed.
+
+- name: Show the GitLab discovery report
+  ansible.builtin.debug:
+    var: gitlab_patch_report

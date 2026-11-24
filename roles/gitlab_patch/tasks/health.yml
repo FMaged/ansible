@@ -1,0 +1,59 @@
+---
+- name: Read required service status
+  ansible.builtin.command:
+    argv: [timeout, '120', /opt/gitlab/bin/gitlab-ctl, status]
+  register: gitlab_patch_services
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Require all configured GitLab services to be running
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_services | gitlab_patch_service_errors(gitlab_patch_required_services) | length == 0
+    fail_msg: GitLab service checks failed, a required service is missing, or a status is unknown.
+
+- name: Read schema and background migrations across configured databases
+  ansible.builtin.command:
+    argv:
+      - timeout
+      - '300'
+      - /opt/gitlab/bin/gitlab-rails
+      - runner
+      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/health.rb') }}"
+  register: gitlab_patch_database_probe
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+
+- name: Require known and completed migrations
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_database_probe | gitlab_patch_migration_errors | length == 0
+    fail_msg: Schema or background migrations are unfinished, failed, or unavailable for this GitLab version. Review them before proceeding.
+
+- name: Record recovery dependencies without configuration secrets
+  ansible.builtin.set_fact:
+    gitlab_patch_dependencies: "{{ gitlab_patch_database_probe | gitlab_patch_probe_data }}"
+
+- name: Request readiness for all dependencies
+  ansible.builtin.uri:
+    url: "{{ gitlab_patch_readiness_url.split('?')[0] }}?all=1"
+    status_code: 200
+    follow_redirects: none
+    return_content: true
+    validate_certs: true
+    use_netrc: false
+    timeout: 15
+  register: gitlab_patch_health_readiness
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Require successful structured readiness results
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_health_readiness | gitlab_patch_readiness_ok
+    fail_msg: GitLab readiness or a dependency check failed or returned an unknown response.

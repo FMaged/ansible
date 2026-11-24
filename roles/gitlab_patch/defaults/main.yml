@@ -1,0 +1,6 @@
+---
+gitlab_patch_action: discover
+gitlab_patch_readiness_url: ""
+gitlab_patch_required_services: [puma, sidekiq, gitaly, gitlab-workhorse]
+gitlab_patch_config_backup_directory: /var/backups/gitlab-configuration
+gitlab_patch_space_budgets: {}

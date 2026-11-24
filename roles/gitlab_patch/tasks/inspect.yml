@@ -1,0 +1,47 @@
+---
+- name: Collect diagnostic output without changing configuration
+  ansible.builtin.command:
+    argv: "{{ item.argv }}"
+  environment:
+    LC_ALL: C
+  loop:
+    - name: apt_policy_cached
+      argv: [apt-cache, policy, "{{ gitlab_patch_package_name }}"]
+    - name: apt_versions_cached
+      argv: [apt-cache, madison, "{{ gitlab_patch_package_name }}"]
+    - name: services
+      argv: [/opt/gitlab/bin/gitlab-ctl, status]
+    - name: bundled_ruby
+      argv: [/opt/gitlab/embedded/bin/ruby, --version]
+    - name: database_migrations
+      argv: [/opt/gitlab/bin/gitlab-rake, "db:migrate:status"]
+    - name: background_migrations
+      argv:
+        - /opt/gitlab/bin/gitlab-rake
+        - >-
+          {{ (gitlab_patch_release_version is version('18.9.0', '>='))
+             | ternary('gitlab:background_migrations:list', 'gitlab:background_migrations:status') }}
+    - name: disk_space
+      argv: [df, -Pk, /, /var/opt/gitlab, /var/log/gitlab]
+  loop_control:
+    label: "{{ item.name }}"
+  register: gitlab_patch_diagnostics
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Request the optional readiness endpoint
+  ansible.builtin.uri:
+    url: "{{ gitlab_patch_readiness_url }}"
+    method: GET
+    status_code: 200
+    follow_redirects: none
+    return_content: false
+    validate_certs: true
+    use_netrc: false
+    timeout: 15
+  register: gitlab_patch_readiness
+  when: gitlab_patch_readiness_url | length > 0
+  changed_when: false
+  failed_when: false
+  check_mode: false

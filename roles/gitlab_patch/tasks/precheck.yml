@@ -1,0 +1,112 @@
+---
+- name: Require the installed edition throughout the reviewed path
+  ansible.builtin.assert:
+    that:
+      - >-
+        item is match('^([0-9]+:)?[0-9]+[.][0-9]+[.][0-9]+-'
+        ~ gitlab_patch_package_name.split('-')[-1] ~ '[.][0-9]+$')
+      - item == (item | trim)
+    fail_msg: Every requested package version must preserve the installed GitLab edition and use an exact stable version.
+  loop: "{{ [gitlab_patch_expected_version, gitlab_patch_target_version] + gitlab_patch_upgrade_path }}"
+
+- name: Compare installed and requested versions using Debian rules
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg, --compare-versions, "{{ item.left }}", "{{ item.operator }}", "{{ item.right }}"]
+  loop:
+    - name: installed_matches_expected
+      left: "{{ gitlab_patch_package_version }}"
+      operator: eq
+      right: "{{ gitlab_patch_expected_version }}"
+    - name: installed_matches_target
+      left: "{{ gitlab_patch_package_version }}"
+      operator: eq
+      right: "{{ gitlab_patch_target_version }}"
+    - name: target_is_not_older
+      left: "{{ gitlab_patch_target_version }}"
+      operator: ge
+      right: "{{ gitlab_patch_package_version }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: gitlab_patch_version_comparisons
+  changed_when: false
+  failed_when: gitlab_patch_version_comparisons.rc not in [0, 1]
+  check_mode: false
+
+- name: Reject downgrades and an unexpected starting version
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_version_comparisons.results[2].rc == 0
+      - gitlab_patch_version_comparisons.results[0].rc == 0 or gitlab_patch_version_comparisons.results[1].rc == 0
+    fail_msg: Refusing a downgrade or an installed GitLab version that matches neither the expected version nor the target.
+
+- name: Require consecutive steps in the recorded upgrade path
+  ansible.builtin.assert:
+    that:
+      - >-
+        (gitlab_patch_expected_version == gitlab_patch_target_version
+         and gitlab_patch_target_version in gitlab_patch_upgrade_path)
+        or [gitlab_patch_expected_version, gitlab_patch_target_version]
+           in (gitlab_patch_upgrade_path | zip(gitlab_patch_upgrade_path[1:]) | map('list') | list)
+    fail_msg: Expected and target versions must be consecutive in gitlab_patch_upgrade_path; do not skip a recorded stop.
+
+- name: Require an ascending reviewed upgrade path
+  ansible.builtin.command:
+    argv: [/usr/bin/dpkg, --compare-versions, "{{ item.0 }}", lt, "{{ item.1 }}"]
+  loop: "{{ gitlab_patch_upgrade_path | zip(gitlab_patch_upgrade_path[1:]) | list }}"
+  loop_control:
+    label: "{{ item.0 }} -> {{ item.1 }}"
+  register: gitlab_patch_path_comparison
+  changed_when: false
+  check_mode: false
+
+- name: Select verification-only execution when already at the target
+  ansible.builtin.set_fact:
+    gitlab_patch_verification_only: "{{ gitlab_patch_version_comparisons.results[1].rc == 0 }}"
+
+- name: Check target availability when an installation is needed
+  when: not gitlab_patch_verification_only
+  block:
+    - name: Refresh APT metadata for a normal upgrade request
+      ansible.builtin.apt:
+        update_cache: true
+        auto_install_module_deps: false
+      when: not ansible_check_mode
+
+    - name: Read repository versions for the installed edition
+      ansible.builtin.command:
+        argv: [apt-cache, madison, "{{ gitlab_patch_package_name }}"]
+      environment:
+        LC_ALL: C
+      register: gitlab_patch_repository_versions
+      changed_when: false
+      check_mode: false
+
+    - name: Require the exact target in the repository metadata
+      ansible.builtin.assert:
+        that:
+          - >-
+            gitlab_patch_target_version in
+            (gitlab_patch_repository_versions.stdout_lines
+             | select('match', '^\s*' ~ gitlab_patch_package_name ~ '\s*[|]')
+             | select('search', '\sPackages\s*$')
+             | map('split', '|') | map(attribute='1') | map('trim') | list)
+        fail_msg: >-
+          The exact target package is absent from {{ 'cached' if ansible_check_mode else 'refreshed' }} binary APT metadata.
+          {{ 'Refresh metadata separately and repeat this preview; cache freshness is unverified.' if ansible_check_mode else
+             'Check the configured repository, distribution, architecture, and target version.' }}
+
+- name: Record the package precheck result
+  ansible.builtin.set_fact:
+    gitlab_patch_precheck_report:
+      package: "{{ gitlab_patch_package_name }}"
+      installed_version: "{{ gitlab_patch_package_version }}"
+      expected_version: "{{ gitlab_patch_expected_version }}"
+      target_version: "{{ gitlab_patch_target_version }}"
+      next_step: "{{ 'verify_only' if gitlab_patch_verification_only else 'backup_then_upgrade' }}"
+      advisory_urls: "{{ gitlab_patch_advisory_urls }}"
+      upgrade_path_url: "{{ gitlab_patch_upgrade_path_url }}"
+      reviewed_upgrade_path: "{{ gitlab_patch_upgrade_path }}"
+      apt_metadata: >-
+        {{ 'Not checked; target is already installed.' if gitlab_patch_verification_only else
+           ('Cached only; freshness is unverified for a real upgrade.' if ansible_check_mode else 'Refreshed for this run.') }}
+      limitation: Path and CVE applicability depend on operator review; service health, backups, and migrations are not verified here.

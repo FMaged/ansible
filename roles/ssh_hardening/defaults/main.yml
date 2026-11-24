@@ -1,0 +1,3 @@
+---
+ssh_hardening_config_path: /etc/ssh/sshd_config
+ssh_hardening_service_name: ssh

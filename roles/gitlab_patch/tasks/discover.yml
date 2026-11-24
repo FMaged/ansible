@@ -1,0 +1,38 @@
+---
+- name: Require an APT-based Debian or Ubuntu server
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+      - ansible_facts['pkg_mgr'] == 'apt'
+      - gitlab_patch_readiness_url == '' or gitlab_patch_readiness_url is match('^https?://')
+    fail_msg: This role requires Debian or Ubuntu with APT and an optional HTTP or HTTPS readiness URL.
+
+- name: Read installed package information
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Identify the installed GitLab edition
+  ansible.builtin.set_fact:
+    gitlab_patch_installed_packages: "{{ ['gitlab-ce', 'gitlab-ee'] | intersect(ansible_facts['packages'].keys() | list) }}"
+
+- name: Require exactly one GitLab Linux package
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_installed_packages | length == 1
+    fail_msg: Expected one installed gitlab-ce or gitlab-ee package. Containers and source installations are outside this role.
+
+- name: Record the installed package
+  ansible.builtin.set_fact:
+    gitlab_patch_package_name: "{{ gitlab_patch_installed_packages | first }}"
+    gitlab_patch_package_version: "{{ ansible_facts['packages'][gitlab_patch_installed_packages | first][0]['version'] }}"
+
+- name: Extract the GitLab release version
+  ansible.builtin.set_fact:
+    gitlab_patch_release_version: "{{ gitlab_patch_package_version.split(':')[-1] | regex_search('^[0-9]+[.][0-9]+[.][0-9]+') }}"
+
+- name: Require a recognizable GitLab release version
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_release_version is string
+      - gitlab_patch_release_version | default('', true) | length > 0
+    fail_msg: The installed package version could not be interpreted. Review it before planning an upgrade.

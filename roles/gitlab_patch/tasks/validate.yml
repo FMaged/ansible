@@ -1,0 +1,87 @@
+---
+- name: Require a supported action
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_action in ['discover', 'upgrade']
+    fail_msg: gitlab_patch_action must be discover or upgrade.
+
+- name: Validate inputs required for upgrade
+  when: gitlab_patch_action == 'upgrade'
+  block:
+    - name: Require the exact expected package version
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_expected_version | default('') is match('^([0-9]+:)?[0-9]+[.][0-9]+[.][0-9]+-(ce|ee)[.][0-9]+$')
+        fail_msg: gitlab_patch_expected_version must be an exact stable APT version including its ce or ee suffix.
+
+    - name: Require the exact target package version
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_target_version | default('') is match('^([0-9]+:)?[0-9]+[.][0-9]+[.][0-9]+-(ce|ee)[.][0-9]+$')
+        fail_msg: gitlab_patch_target_version must be an exact stable APT version including its ce or ee suffix.
+
+    - name: Require the operator snapshot reference
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_snapshot_reference | default('') | trim | length > 0
+          - gitlab_patch_snapshot_reference == (gitlab_patch_snapshot_reference | trim)
+          - gitlab_patch_snapshot_reference is not search('[<>\r\n]')
+          - >-
+            gitlab_patch_snapshot_reference is not search(
+            '(?i)(^|[ _-])(todo|tbd|changeme|change.me|placeholder|example|replace.me|snapshot.id|snapshot.reference)($|[ _-])')
+        fail_msg: gitlab_patch_snapshot_reference must identify your existing VM snapshot, not an empty value or placeholder.
+
+    - name: Require a readiness URL without credentials
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_readiness_url | length > 0
+          - gitlab_patch_readiness_url == (gitlab_patch_readiness_url | trim)
+          - gitlab_patch_readiness_url is not search('[<>\s]')
+          - (gitlab_patch_readiness_url | ansible.builtin.urlsplit('scheme')) in ['http', 'https']
+          - gitlab_patch_readiness_url | ansible.builtin.urlsplit('hostname') | default('', true) | length > 0
+          - >-
+            (gitlab_patch_readiness_url | ansible.builtin.urlsplit('hostname')) is not search(
+            '(?i)(^|[.])(example[.](com|net|org)|invalid|localhost[.]invalid)$')
+          - (gitlab_patch_readiness_url | ansible.builtin.urlsplit('username')) is none
+          - (gitlab_patch_readiness_url | ansible.builtin.urlsplit('password')) is none
+          - (gitlab_patch_readiness_url | ansible.builtin.urlsplit('path')) is search('/-/readiness$')
+          - (gitlab_patch_readiness_url | ansible.builtin.urlsplit('query')) in ['', 'all=1']
+          - (gitlab_patch_readiness_url | ansible.builtin.urlsplit('fragment')) == ''
+        fail_msg: >-
+          gitlab_patch_readiness_url must be your real HTTP or HTTPS /-/readiness URL,
+          optionally with ?all=1, without credentials, tokens, or placeholder hostnames.
+
+    - name: Require recorded advisory references
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_advisory_urls | default([]) is sequence
+          - gitlab_patch_advisory_urls | default([]) is not string
+          - gitlab_patch_advisory_urls | default([]) | length > 0
+        fail_msg: gitlab_patch_advisory_urls must contain the vendor advisories reviewed for this target.
+
+    - name: Validate recorded advisory URLs
+      ansible.builtin.assert:
+        that:
+          - item is match('^https://[^/\s<>]+/[^\s<>]+$')
+          - (item | ansible.builtin.urlsplit('username')) is none
+          - (item | ansible.builtin.urlsplit('hostname')) is not search('(?i)(^|[.])(example[.](com|net|org)|invalid)$')
+        fail_msg: gitlab_patch_advisory_urls must contain real HTTPS vendor advisory URLs without credentials.
+      loop: "{{ gitlab_patch_advisory_urls }}"
+
+    - name: Require the reviewed upgrade-path reference
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_upgrade_path_url | default('') is match('^https://[^/\s<>]+/[^\s<>]+$')
+          - (gitlab_patch_upgrade_path_url | ansible.builtin.urlsplit('username')) is none
+          - >-
+            (gitlab_patch_upgrade_path_url | ansible.builtin.urlsplit('hostname'))
+            is not search('(?i)(^|[.])(example[.](com|net|org)|invalid)$')
+        fail_msg: gitlab_patch_upgrade_path_url must record the real HTTPS reference used to review the upgrade path.
+
+    - name: Require a reviewed sequence of package versions
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_upgrade_path | default([]) is sequence
+          - gitlab_patch_upgrade_path | default([]) is not string
+          - gitlab_patch_upgrade_path | default([]) | length > 0
+        fail_msg: gitlab_patch_upgrade_path must list the reviewed starting version and required upgrade stops.

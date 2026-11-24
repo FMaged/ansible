@@ -1,0 +1,71 @@
+---
+- name: Prepare the admin account
+  hosts: servers
+  become: true
+  gather_facts: false
+  vars:
+    ansible_user: "{{ bootstrap_user | default(admin_user) }}"
+
+  pre_tasks:
+    - name: Wait for SSH access
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+      become: false
+
+    - name: Gather server facts
+      ansible.builtin.setup:
+
+  roles:
+    - role: admin_account
+      vars:
+        admin_account_name: "{{ admin_user }}"
+        admin_account_public_key: "{{ lookup('ansible.builtin.file', admin_public_key_file) }}"
+
+- name: Verify admin access and finish the server
+  hosts: servers
+  become: true
+  gather_facts: false
+  vars:
+    ansible_user: "{{ admin_user }}"
+    ansible_ssh_extra_args: >-
+      -o PreferredAuthentications=publickey
+      -o PasswordAuthentication=no
+      -o KbdInteractiveAuthentication=no
+
+  pre_tasks:
+    - name: Close the existing SSH connection
+      ansible.builtin.meta: reset_connection
+
+    - name: Verify a fresh SSH key login as the admin
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+      become: false
+
+    - name: Verify passwordless sudo as the admin
+      ansible.builtin.command: sudo -n true
+      become: false
+      changed_when: false
+      check_mode: false
+
+    - name: Gather facts using the admin account
+      ansible.builtin.setup:
+
+  tasks:
+    - name: Harden SSH
+      ansible.builtin.import_role:
+        name: ssh_hardening
+
+    - name: Apply SSH settings before checking access again
+      ansible.builtin.meta: flush_handlers
+
+    - name: Close the connection after applying SSH settings
+      ansible.builtin.meta: reset_connection
+
+    - name: Verify SSH access with the hardened settings
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+      become: false
+
+    - name: Install Docker
+      ansible.builtin.import_role:
+        name: docker_engine

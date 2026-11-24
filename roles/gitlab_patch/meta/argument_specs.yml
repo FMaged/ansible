@@ -1,0 +1,42 @@
+---
+argument_specs:
+  main:
+    short_description: Inspect GitLab or validate a future upgrade request
+    options:
+      gitlab_patch_required_services:
+        type: list
+        elements: str
+        description: Required local services in addition to checking all reported services.
+      gitlab_patch_space_budgets:
+        type: dict
+        description: Required free bytes per path; budgets sharing a filesystem are added together.
+      gitlab_patch_config_backup_directory:
+        type: path
+        description: Existing separate protected directory for configuration backups.
+      gitlab_patch_action:
+        type: str
+        choices: [discover, upgrade]
+        description: Operation to request; upgrade remains unavailable until its tasks are implemented.
+      gitlab_patch_expected_version:
+        type: str
+        description: Exact starting APT package version, required for upgrade.
+      gitlab_patch_target_version:
+        type: str
+        description: Exact target APT package version, required for upgrade.
+      gitlab_patch_advisory_urls:
+        type: list
+        elements: str
+        description: Vendor advisory links reviewed when selecting the fixed target release.
+      gitlab_patch_upgrade_path_url:
+        type: str
+        description: Vendor documentation or saved upgrade-path tool URL used to review the path.
+      gitlab_patch_upgrade_path:
+        type: list
+        elements: str
+        description: Reviewed ordered APT package versions including the starting release and required stops.
+      gitlab_patch_snapshot_reference:
+        type: str
+        description: Reference to an operator-created VM snapshot, required for upgrade.
+      gitlab_patch_readiness_url:
+        type: str
+        description: Full readiness URL; optional for discovery and required for upgrade.

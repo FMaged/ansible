@@ -1,0 +1,56 @@
+---
+- name: Require Debian or Ubuntu with systemd
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: Docker Engine requires a Debian or Ubuntu server with systemd.
+
+- name: Install Docker repository dependencies
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Add the official Docker repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: "{{ docker_engine_repository_url }}"
+    suites: "{{ docker_engine_repository_suite }}"
+    components: stable
+    signed_by: "{{ docker_engine_repository_url }}/gpg"
+    state: present
+  notify: "docker_engine : Refresh Docker package metadata"
+
+- name: Apply repository changes before installing Docker
+  ansible.builtin.meta: flush_handlers
+
+- name: Install Docker and Compose
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+
+- name: Start Docker and enable it at boot
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Verify the Docker daemon responds
+  ansible.builtin.command: docker info
+  changed_when: false
+  check_mode: false
+
+- name: Verify Docker Compose is installed
+  ansible.builtin.command: docker compose version
+  changed_when: false
+  check_mode: false

@@ -1,0 +1,36 @@
+---
+- name: Require explicit capacity budgets for the upgrade and recovery artifacts
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_space_budgets | default({}) is mapping
+      - gitlab_patch_dependencies.backup_path is match('^/[^\r\n]+$')
+      - >-
+        ['/opt/gitlab', '/var/opt/gitlab', '/var/log/gitlab', '/var/cache/apt',
+         gitlab_patch_dependencies.backup_path, gitlab_patch_config_backup_directory]
+        | difference(gitlab_patch_space_budgets.keys() | list) | length == 0
+    fail_msg: Set positive byte budgets for package, data, log, APT, application backup, and configuration backup paths.
+
+- name: Validate each disk space budget
+  ansible.builtin.assert:
+    that:
+      - item.key is match('^/[^\r\n]+$')
+      - item.value is integer
+      - item.value > 0
+  loop: "{{ gitlab_patch_space_budgets | dict2items }}"
+
+- name: Measure available space without changing files
+  ansible.builtin.command:
+    argv: [df, -PB1, '--', "{{ item.key }}"]
+  environment:
+    LC_ALL: C
+  loop: "{{ gitlab_patch_space_budgets | dict2items }}"
+  register: gitlab_patch_disk_space
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Require enough space for combined budgets on each filesystem
+  ansible.builtin.assert:
+    that:
+      - gitlab_patch_disk_space.results | gitlab_patch_space_errors | length == 0
+    fail_msg: Disk space is unknown or insufficient for the combined budgets. Backup directories must already exist.

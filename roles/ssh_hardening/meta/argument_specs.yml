@@ -1,0 +1,11 @@
+---
+argument_specs:
+  main:
+    short_description: Require SSH keys and disable root login
+    options:
+      ssh_hardening_config_path:
+        type: path
+        description: Main configuration file used by the SSH service.
+      ssh_hardening_service_name:
+        type: str
+        description: Systemd service to reload after validating the SSH configuration.

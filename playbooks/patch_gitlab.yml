@@ -1,0 +1,9 @@
+---
+- name: Discover GitLab before planning a security upgrade
+  hosts: gitlab_servers
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: gitlab_patch

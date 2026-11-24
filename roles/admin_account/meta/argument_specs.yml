@@ -1,0 +1,16 @@
+---
+argument_specs:
+  main:
+    short_description: Create a sudo administrator with SSH key access
+    options:
+      admin_account_name:
+        type: str
+        required: true
+        description: Non-root username to create or manage.
+      admin_account_public_key:
+        type: str
+        required: true
+        description: SSH public key content to add without removing existing keys.
+      admin_account_shell:
+        type: str
+        description: Login shell for the administrator.

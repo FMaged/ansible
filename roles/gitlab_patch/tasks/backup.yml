@@ -1,0 +1,174 @@
+---
+- name: Initialize this run's recovery record
+  ansible.builtin.set_fact:
+    gitlab_patch_backup_report:
+      status: "{{ 'skipped_check_mode' if ansible_check_mode else ('skipped_verify_only' if gitlab_patch_verification_only else 'pending') }}"
+      package: "{{ gitlab_patch_package_name }}"
+      version: "{{ gitlab_patch_package_version }}"
+      edition: "{{ gitlab_patch_package_name.split('-')[-1] }}"
+      snapshot_reference: "{{ gitlab_patch_snapshot_reference }}"
+      advisory_urls: "{{ gitlab_patch_advisory_urls }}"
+      upgrade_path_url: "{{ gitlab_patch_upgrade_path_url }}"
+      artifacts: {}
+      restore_tested: false
+      limitation: External recovery coverage and snapshot consistency require operator confirmation.
+
+- name: Create fresh recovery artifacts before installing a package
+  when:
+    - not ansible_check_mode
+    - not gitlab_patch_verification_only
+  block:
+    - name: Resolve existing backup directories
+      ansible.builtin.command:
+        argv: [realpath, -e, '--', "{{ item }}"]
+      loop:
+        - "{{ gitlab_patch_dependencies.backup_path }}"
+        - "{{ gitlab_patch_config_backup_directory }}"
+      register: gitlab_patch_backup_paths
+      changed_when: false
+
+    - name: Require separate backup directory trees
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_backup_paths.results[0].stdout != gitlab_patch_backup_paths.results[1].stdout
+          - not gitlab_patch_backup_paths.results[0].stdout.startswith(gitlab_patch_backup_paths.results[1].stdout ~ '/')
+          - not gitlab_patch_backup_paths.results[1].stdout.startswith(gitlab_patch_backup_paths.results[0].stdout ~ '/')
+          - "'/' not in (gitlab_patch_backup_paths.results | map(attribute='stdout') | list)"
+        fail_msg: Application and configuration backups must use separate existing directory trees.
+
+    - name: Inspect the configuration backup directory
+      ansible.builtin.stat:
+        path: "{{ gitlab_patch_backup_paths.results[1].stdout }}"
+      register: gitlab_patch_config_directory
+
+    - name: Require a protected configuration backup directory
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_config_directory.stat.isdir | default(false)
+          - gitlab_patch_config_directory.stat.uid == 0
+          - gitlab_patch_config_directory.stat.mode == '0700'
+        fail_msg: Prepare the configuration backup directory owned by root with mode 0700.
+
+    - name: Allocate a unique protected recovery directory
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ gitlab_patch_backup_paths.results[1].stdout }}"
+        prefix: gitlab-patch-
+      register: gitlab_patch_backup_run
+
+    - name: Record artifact identifiers before backup commands run
+      ansible.builtin.set_fact:
+        gitlab_patch_backup_id: "{{ gitlab_patch_backup_run.path | basename }}"
+        gitlab_patch_application_archive: >-
+          {{ gitlab_patch_backup_paths.results[0].stdout }}/{{ gitlab_patch_backup_run.path | basename }}_gitlab_backup.tar
+        gitlab_patch_backup_report: >-
+          {{ gitlab_patch_backup_report | combine({'status': 'creating_application', 'recovery_directory': gitlab_patch_backup_run.path}) }}
+
+    - name: Confirm the application archive does not already exist
+      ansible.builtin.stat:
+        path: "{{ gitlab_patch_application_archive }}"
+        follow: false
+        get_checksum: false
+      register: gitlab_patch_existing_archive
+
+    - name: Refuse to reuse an existing application archive
+      ansible.builtin.assert:
+        that: not gitlab_patch_existing_archive.stat.exists
+        fail_msg: The generated backup identifier already exists; refusing to overwrite it.
+
+    - name: Read the backup start timestamp on the server
+      ansible.builtin.command:
+        argv: [date, '+%s']
+      register: gitlab_patch_backup_started
+      changed_when: false
+
+    - name: Create the application backup with this run's identifier
+      ansible.builtin.command:
+        argv: [/opt/gitlab/bin/gitlab-backup, create]
+      environment:
+        BACKUP: "{{ gitlab_patch_backup_id }}"
+        SKIP: ""
+      register: gitlab_patch_application_backup
+      changed_when: gitlab_patch_application_backup.rc == 0
+      no_log: true
+
+    - name: Inspect the exact application archive from this run
+      ansible.builtin.stat:
+        path: "{{ gitlab_patch_application_archive }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+      register: gitlab_patch_application_stat
+
+    - name: Require a fresh nonempty protected application archive
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_application_stat.stat.isreg | default(false)
+          - gitlab_patch_application_stat.stat.size > 0
+          - gitlab_patch_application_stat.stat.mtime >= gitlab_patch_backup_started.stdout | int
+          - gitlab_patch_application_stat.stat.mode == '0600'
+        fail_msg: The application backup did not produce the expected fresh nonempty archive with mode 0600.
+
+    - name: Retain application metadata before backing up configuration
+      ansible.builtin.set_fact:
+        gitlab_patch_backup_report: >-
+          {{ gitlab_patch_backup_report | combine({'status': 'creating_configuration', 'artifacts': {'application': {
+            'id': gitlab_patch_backup_id, 'path': gitlab_patch_application_archive,
+            'size_bytes': gitlab_patch_application_stat.stat.size, 'mtime_epoch': gitlab_patch_application_stat.stat.mtime}}}) }}
+
+    - name: Back up configuration and secrets into this run's directory
+      ansible.builtin.command:
+        argv: [/opt/gitlab/bin/gitlab-ctl, backup-etc, --backup-path, "{{ gitlab_patch_backup_run.path }}"]
+      register: gitlab_patch_configuration_backup
+      changed_when: gitlab_patch_configuration_backup.rc == 0
+      no_log: true
+
+    - name: Identify configuration archives only in this run's directory
+      ansible.builtin.find:
+        paths: "{{ gitlab_patch_backup_run.path }}"
+        patterns: '*.tar'
+        file_type: file
+        recurse: false
+      register: gitlab_patch_configuration_archives
+      no_log: true
+
+    - name: Require exactly one fresh protected configuration archive
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_configuration_archives.matched == 1
+          - gitlab_patch_configuration_archives.files[0].size > 0
+          - gitlab_patch_configuration_archives.files[0].mtime >= gitlab_patch_backup_started.stdout | int
+          - gitlab_patch_configuration_archives.files[0].uid == 0
+          - gitlab_patch_configuration_archives.files[0].mode == '0600'
+        fail_msg: Configuration backup must produce exactly one fresh nonempty root-owned archive with mode 0600.
+      no_log: true
+
+    - name: Record verified artifact metadata
+      ansible.builtin.set_fact:
+        gitlab_patch_backup_report: >-
+          {{ gitlab_patch_backup_report | combine({'status': 'created', 'started_epoch': gitlab_patch_backup_started.stdout | int,
+            'artifacts': gitlab_patch_backup_report.artifacts | combine({'configuration': {
+              'id': gitlab_patch_configuration_archives.files[0].path | basename,
+              'path': gitlab_patch_configuration_archives.files[0].path,
+              'size_bytes': gitlab_patch_configuration_archives.files[0].size,
+              'mtime_epoch': gitlab_patch_configuration_archives.files[0].mtime}})}) }}
+
+    - name: Save the recovery record beside the configuration archive
+      ansible.builtin.copy:
+        content: "{{ gitlab_patch_backup_report | to_nice_json }}\n"
+        dest: "{{ gitlab_patch_backup_run.path }}/recovery.json"
+        owner: root
+        group: root
+        mode: '0600'
+  rescue:
+    - name: Mark backup failure without discarding partial recovery metadata
+      ansible.builtin.set_fact:
+        gitlab_patch_backup_report: "{{ gitlab_patch_backup_report | combine({'status': 'failed', 'failed_step': ansible_failed_task.name}) }}"
+
+    - name: Show partial recovery metadata after a backup failure
+      ansible.builtin.debug:
+        var: gitlab_patch_backup_report
+
+    - name: Abort the upgrade after a failed backup
+      ansible.builtin.fail:
+        msg: Backup failed. Keep maintenance controls in place; inspect gitlab_patch_backup_report and retained artifacts. No package was installed.

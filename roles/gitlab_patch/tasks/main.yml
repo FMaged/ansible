@@ -22,12 +22,20 @@
       ansible.builtin.import_tasks: capacity.yml
       when: not gitlab_patch_verification_only
 
+    - name: Prepare recovery artifacts
+      ansible.builtin.import_tasks: backup.yml
+
+    - name: Show the recovery artifact record
+      ansible.builtin.debug:
+        var: gitlab_patch_backup_report
+
 - name: Refuse an upgrade until its tasks are implemented
   ansible.builtin.fail:
     msg: >-
       Package prechecks completed, but the upgrade action is not implemented yet.
-      Backup, installation, and post-upgrade verification are not implemented yet.
-      No backups or package changes were performed. APT metadata may have refreshed in a normal run.
+      Installation and post-upgrade verification are not implemented yet.
+      See gitlab_patch_backup_report for created or skipped backups. No package changes were performed.
+      APT metadata may have refreshed in a normal run.
   when: gitlab_patch_action == 'upgrade'
 
 - name: Inspect GitLab without upgrading it

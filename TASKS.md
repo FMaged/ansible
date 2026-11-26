@@ -78,7 +78,7 @@ role defaults/task routing and current vendor backup/restore guidance; documenta
 diff checks pass. No live maintenance or restore was performed; clone validation
 remains T4.2/T4.3. Existing unrelated root README changes are excluded.
 
-### [ ] T2.2: Create and identify fresh GitLab backups
+### [x] T2.2: Create and identify fresh GitLab backups
 **What:** Implement `backup.yml` for application data and separate configuration/secrets.
 **Why:** Package installation must have a usable recovery point for the starting version.
 **How:** Use the configured GitLab application backup location and a separate protected
@@ -87,7 +87,17 @@ and artifacts from this run, recording identifiers, sizes, timestamps, and versi
 edition metadata without using an arbitrary newest-file match. Stop on backup failure.
 Retain old package details and recovery references. Skip backup creation during
 check mode and verification-only reruns; do not claim a restore was tested here.
-**Notes:** _(added after implementation)_
+**Notes:** Added backup tasks after successful prechecks. Each real upgrade request
+uses a unique application archive ID and a separate protected configuration run
+directory. Commands and fresh, nonempty, private artifacts are checked; failures
+stop execution and print safe partial recovery metadata. A root-only recovery.json
+records identifiers, sizes, timestamps, starting package/version/edition, and recovery
+references. Check mode and verification-only runs create nothing. All 21 test methods
+pass, including 12 synthetic backup scenarios; production lint and both playbook
+syntax checks pass. Stage 2 Ansible review findings were fixed: failure metadata is
+visible and maintenance explicitly excludes concurrent/scheduled backups. No live
+GitLab backup or restore was performed; clone validation remains T4.2/T4.3. Package
+installation remains disabled. Existing unrelated root README changes are excluded.
 
 ## Stage 3: Apply and verify one upgrade step
 

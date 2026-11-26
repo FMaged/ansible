@@ -62,7 +62,7 @@ the required clone validation in T4.2.
 Outcome: a validated upgrade request can produce fresh, identifiable recovery
 artifacts while GitLab writes remain paused. Package installation remains disabled.
 
-### [ ] T2.1: Document maintenance and recovery prerequisites
+### [x] T2.1: Document maintenance and recovery prerequisites
 **What:** Define the operator steps around the upgrade run.
 **Why:** The operator owns snapshot creation, and downtime must cover every write path.
 **How:** Extend the role README with the sequence for pausing CI work and blocking
@@ -70,7 +70,13 @@ application writes, including HTTP and Git access, while preserving Ansible and
 required internal services. Record the snapshot reference and recovery procedure.
 Document application/configuration backup locations and coverage for external storage
 or databases. Distinguish operator attestations from checks Ansible can perform.
-**Notes:** _(added after implementation)_
+**Notes:** Extended the role README with the maintenance sequence, write-path blocks,
+preserved management/internal access, snapshot and artifact record, backup locations
+and external coverage, operator-run recovery, and controlled reopening. Separated
+operator attestations from implemented checks and future automation. Checked against
+role defaults/task routing and current vendor backup/restore guidance; documentation
+diff checks pass. No live maintenance or restore was performed; clone validation
+remains T4.2/T4.3. Existing unrelated root README changes are excluded.
 
 ### [ ] T2.2: Create and identify fresh GitLab backups
 **What:** Implement `backup.yml` for application data and separate configuration/secrets.

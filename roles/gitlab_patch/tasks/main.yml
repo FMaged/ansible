@@ -33,7 +33,8 @@
   ansible.builtin.fail:
     msg: >-
       Package prechecks completed, but the upgrade action is not implemented yet.
-      Installation and post-upgrade verification are not implemented yet.
+      Package installation is implemented but remains disconnected until Stage 3 is complete.
+      Post-upgrade verification is not implemented yet.
       See gitlab_patch_backup_report for created or skipped backups. No package changes were performed.
       APT metadata may have refreshed in a normal run.
   when: gitlab_patch_action == 'upgrade'

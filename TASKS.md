@@ -104,7 +104,7 @@ installation remains disabled. Existing unrelated root README changes are exclud
 Outcome: the role can perform the full upgrade sequence and produce a useful success
 or failure report. A successful rerun at the target performs verification only.
 
-### [ ] T3.1: Install the exact GitLab package
+### [x] T3.1: Install the exact GitLab package
 **What:** Implement `upgrade.yml` using `ansible.builtin.apt`.
 **Why:** This is the task that actually updates GitLab and its bundled components.
 **How:** Install `gitlab-ce` or `gitlab-ee` at the exact reviewed package version only
@@ -112,7 +112,17 @@ after all prerequisites and backups succeed. Follow supported package configurat
 and migration behavior. Do not change edition, upgrade unrelated OS packages, reboot,
 or downgrade. Skip installation if already at the target. Check mode must not perform
 package changes, restarts, or migrations.
-**Notes:** _(added after implementation)_
+**Notes:** Added upgrade.yml with matching precheck/backup gates and an exact-version
+APT installation that preserves edition, refuses downgrades/removals/held-package
+changes, and skips check mode and verification-only runs. Normal package hooks own
+reconfiguration and migrations; skip-auto-reconfigure blocks installation. The task
+captures APT output and requires a recognized successful result with a sanitized
+failure message, avoiding an observed Ansible 2.19 no_log error-summary leak. Seven
+installation tests and two routing regression tests pass, along with production
+lint and both playbook syntax checks. Ansible review has no remaining findings.
+Per the stage gate, installation stays disconnected from main.yml until T3.3;
+T3.2 adds post-upgrade verification first. Tests use a fake APT module; no packages
+were installed, and real package hooks remain for clone validation in T4.2.
 
 ### [ ] T3.2: Verify the upgraded instance
 **What:** Implement strict post-upgrade checks in `verify.yml`.

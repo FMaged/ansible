@@ -1,0 +1,59 @@
+---
+- name: Install the reviewed package only for a real upgrade
+  when:
+    - not ansible_check_mode
+    - not gitlab_patch_verification_only
+  block:
+    - name: Require matching prechecks and completed recovery artifacts
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_package_name in ['gitlab-ce', 'gitlab-ee']
+          - gitlab_patch_precheck_report.next_step == 'backup_then_upgrade'
+          - gitlab_patch_precheck_report.package == gitlab_patch_package_name
+          - gitlab_patch_precheck_report.installed_version == gitlab_patch_package_version
+          - gitlab_patch_precheck_report.target_version == gitlab_patch_target_version
+          - gitlab_patch_backup_report.status == 'created'
+          - gitlab_patch_backup_report.package == gitlab_patch_package_name
+          - gitlab_patch_backup_report.version == gitlab_patch_package_version
+          - gitlab_patch_backup_report.snapshot_reference == gitlab_patch_snapshot_reference
+          - gitlab_patch_backup_report.artifacts.application.path | length > 0
+          - gitlab_patch_backup_report.artifacts.configuration.path | length > 0
+        fail_msg: Installation requires matching package prechecks and completed application and configuration backups from this run.
+
+    - name: Check whether automatic package reconfiguration is disabled
+      ansible.builtin.stat:
+        path: /etc/gitlab/skip-auto-reconfigure
+        follow: false
+        get_checksum: false
+      register: gitlab_patch_skip_reconfigure
+
+    - name: Require the normal single-node package configuration hooks
+      ansible.builtin.assert:
+        that: not gitlab_patch_skip_reconfigure.stat.exists
+        fail_msg: Remove skip-auto-reconfigure through the reviewed maintenance procedure before attempting this single-node upgrade.
+
+    - name: Install the exact package version through its normal upgrade hooks
+      ansible.builtin.apt:
+        name: "{{ gitlab_patch_package_name }}={{ gitlab_patch_target_version }}"
+        state: present
+        only_upgrade: true
+        update_cache: false
+        auto_install_module_deps: false
+        force_apt_get: true
+        install_recommends: false
+        fail_on_autoremove: true
+        allow_downgrade: false
+        allow_change_held_packages: false
+        allow_unauthenticated: false
+      register: gitlab_patch_install_result
+      # ansible 2.19 can expose module failure messages despite no_log
+      failed_when: false
+      no_log: true
+
+    - name: Require a successful APT installation result
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_install_result.msg is not defined
+          - gitlab_patch_install_result.cache_updated is defined
+          - gitlab_patch_install_result.rc | default(0) == 0
+        fail_msg: GitLab package installation failed or returned an unknown result. Keep maintenance controls in place and inspect protected server logs.

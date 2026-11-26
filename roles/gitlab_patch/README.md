@@ -3,8 +3,9 @@
 Inspect an existing GitLab CE or EE Linux package installation on Debian or Ubuntu.
 The `gitlab_patch` role implements discovery, upgrade prechecks, and fresh backups.
 An explicit `upgrade` action validates prerequisites and creates backups in a real
-run, then fails with an unavailable-action message because installation and final
-verification remain unimplemented. Under `--check`, it skips backups and also stops.
+run, then fails with an unavailable-action message. Package installation is implemented
+in a separate task file but remains disconnected until Stage 3 is complete; final
+verification is not implemented yet. Under `--check`, it skips backups and also stops.
 A normal upgrade request may refresh APT metadata. The role requires gathered facts,
 root access through `become`, and `python3-apt` on the server for package facts.
 It installs no dependencies.
@@ -123,6 +124,32 @@ An APT candidate is not an approved upgrade target or proof of a CVE fix. Next, 
 current vendor advisories, choose a fixed release, check required upgrade stops and
 background migrations, and establish backups and recovery before implementing updates.
 
+## Exact package installation (not yet connected)
+
+`tasks/upgrade.yml` installs `gitlab-ce` or `gitlab-ee` at the exact reviewed APT
+version. The public playbook does not call it yet: Stage 3 must finish verification
+and failure reporting before package changes are enabled. Do not invoke the task
+file directly to bypass that guard.
+
+The task requires matching package-precheck and completed-backup records, including
+both application and configuration artifacts. Check mode and verification-only runs
+skip the entire installation block. It uses `ansible.builtin.apt` with an exact
+`package=version`, `state: present`, and `only_upgrade: true`; it does not request a
+system-wide upgrade, refresh metadata again, install recommendations, or install
+Ansible's module dependencies. APT resolves required dependencies normally. Package
+removal, downgrades, held-package changes, and unauthenticated packages are refused.
+There is no reboot task or forced service restart.
+
+GitLab's normal package hooks own reconfiguration, service changes, and migrations;
+the role neither suppresses them nor separately runs migrations. The task refuses
+`/etc/gitlab/skip-auto-reconfigure`. Keep automatic migrations enabled in the site's
+GitLab configuration for this single-node procedure. Existing automatic-backup
+behavior is left intact, so capacity budgets must include package-hook backups too.
+See [GitLab's Linux package upgrade procedure](https://docs.gitlab.com/update/package/).
+Package output is hidden because hooks may print sensitive configuration details.
+APT failure remains a failed run; successful package installation alone does not
+establish service readiness. Strict post-upgrade verification is T3.2.
+
 ## Fresh backup behavior
 
 After successful upgrade prechecks, `backup.yml` creates application and configuration
@@ -157,8 +184,8 @@ external-storage coverage, or a tested restore; T4.2/T4.3 still require clone ev
 
 ## Maintenance and recovery prerequisites
 
-This is the operator procedure for the planned upgrade flow. Installation and
-post-upgrade verification remain unimplemented; the current `upgrade` action
+This is the operator procedure for the planned upgrade flow. Installation remains
+disconnected and post-upgrade verification is unimplemented; the current `upgrade` action
 deliberately fails after prechecks and backup preparation. Do not interpret that failure
 as a completed upgrade. Validate the full procedure on a disposable clone in T4.2
 and T4.3 before using the completed flow on production.
@@ -277,7 +304,7 @@ creation and healthy prechecks alone do not demonstrate a successful restore.
 | Package/version/path consistency, service status, structured readiness, migration state, free-space budgets | Automated prechecks; results describe the selected host at check time. |
 | Advisory applicability, complete upgrade path, paused jobs/writes, snapshot existence/consistency, external coverage, usable old package, and tested recovery | Operator attestations recorded outside Ansible; input validation does not prove them. |
 | Fresh identifiable archives | Backup command results, exact application filename, and a dedicated configuration directory are checked; this does not establish restorability. |
-| Installation/post-upgrade results | Planned automation in Stage 3; unavailable today. |
+| Installation/post-upgrade results | Exact-package task implemented but disconnected pending Stage 3 completion; post-upgrade verification remains pending. |
 | Restore success and permission to resume service | Operator validation, including the clone recovery exercise; never implied by a snapshot reference or successful backup command. |
 
 ## Local validation tests
@@ -291,7 +318,9 @@ precheck tests run only when the target is already installed, so they skip APT e
 Backup tests run the actual task file with isolated fake GitLab executables and
 current-user ownership checks, covering artifact identity, failures, private output,
 and skipped execution. Tests do not connect to GitLab, refresh real APT metadata,
-or install packages. Versions in the fixtures are examples, not a recommended
+or install packages. Installation tests substitute a local fake APT module to check
+exact arguments, prerequisite gates, skipped runs, and failure propagation; they do
+not exercise real package hooks. Versions in the fixtures are examples, not a recommended
 upgrade target.
 
 ## References

@@ -173,14 +173,24 @@ edits are excluded.
 Outcome: automated checks pass, and upgrade, rerun, check-mode, and recovery behavior
 have been exercised on a disposable clone before use on the real GitLab instance.
 
-### [ ] T4.1: Check failure paths and Ansible validation
+### [x] T4.1: Check failure paths and Ansible validation
 **What:** Add focused tests for conditions that must block or fail an upgrade.
 **Why:** A failed backup or ambiguous health result must never allow a reported success.
 **How:** Cover missing inputs, unexpected versions, edition changes, downgrades,
 unavailable target packages, failed backups, stopped services, incomplete/unknown
 migrations, and failed readiness. Verify discovery performs no changes and at-target
 runs skip backups/installing packages. Run syntax checks and production `ansible-lint`.
-**Notes:** _(added after implementation)_
+**Notes:** Added 28 complete-role scenarios in four test methods. Stopped services,
+unfinished schema/background migrations, unknown migration output, and failed or
+ambiguous readiness must block backups and installation in normal and check mode.
+Post-installation failures retain recovery metadata and a failed exit status;
+unhealthy at-target reruns make no changes. Unexpected starting versions, edition
+changes, and downgrades stop before APT or backups. Existing tests cover missing
+inputs, unavailable packages, failed/invalid backups, read-only discovery, and
+successful verification-only reruns. All 46 test methods pass, as do production
+lint and both playbook syntax checks. Documented validation commands and coverage.
+No production role changes were needed. Tests use synthetic local server responses;
+live upgrade and restore evidence still require the clone exercises in T4.2/T4.3.
 
 ### [ ] T4.2: Exercise an upgrade and rerun on a clone
 **What:** Run one valid version transition on a disposable single-node GitLab clone.

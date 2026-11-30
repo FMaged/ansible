@@ -400,6 +400,23 @@ role with local action-plugin substitutes for server probes and APT. They replac
 artifact creation inside the backup block while retaining its skip conditions and
 rescue behavior; the separate backup tests validate real temporary artifacts. Flow
 tests cover ordering, failure reporting, check mode, default discovery, and reruns.
+They also exercise stopped services, unfinished schema/background migrations, unknown
+migration output, and failed or ambiguous readiness through the complete role. These
+cases must stop before backups and installation in normal and check mode. Failures
+after installation must retain recovery metadata and a nonzero exit status; unhealthy
+at-target reruns must fail without mutations. Unexpected versions, edition changes,
+and downgrades must stop before any APT or backup operation.
+
+Validate the Ansible files without connecting to inventory hosts:
+
+```bash
+ansible-lint --offline
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml --syntax-check
+ansible-playbook -i inventory/hosts.yml playbooks/server.yml --syntax-check
+```
+
+The repository's lint configuration requires the production profile. Offline lint
+expects the collections pinned in `requirements.yml` to be installed already.
 
 ## References
 

@@ -11,8 +11,29 @@ import yaml
 from test_gitlab_patch_inputs import REPOSITORY, UPGRADE_INPUTS
 
 
+HEALTH_FAILURES = {
+    'stopped_service': ('services', {'rc': 0, 'stdout': 'down: puma: 1s'}),
+    'unfinished_schema': ('migrations', {'rc': 0, 'stdout': 'GITLAB_PATCH_JSON=' + json.dumps({
+        'databases': [{'name': 'main', 'schema_complete': False, 'background_remaining': 0}],
+    })}),
+    'unfinished_background': ('migrations', {'rc': 0, 'stdout': 'GITLAB_PATCH_JSON=' + json.dumps({
+        'databases': [{'name': 'main', 'schema_complete': True, 'background_remaining': 1}],
+    })}),
+    'unknown_migrations': ('migrations', {'rc': 0, 'stdout': 'SENSITIVE_RUNTIME_OUTPUT'}),
+    'unavailable_readiness': ('readiness', {'status': 503, 'msg': 'SENSITIVE_RUNTIME_OUTPUT'}),
+    'failed_dependency': ('readiness', {'status': 200, 'json': {'db_check': [{'status': 'failed'}]}}),
+    'unknown_readiness': ('readiness', {'status': 200, 'json': {'status': 'ok'}}),
+}
+HEALTH_FAILED_STEPS = {
+    'services': 'Require all configured GitLab services to be running',
+    'migrations': 'Require known and completed migrations',
+    'readiness': 'Require successful structured readiness results',
+}
+
+
 class GitLabPatchFlowTest(unittest.TestCase):
-    def run_flow(self, failure='', check=False, at_target=False, discover=False, repeat=False, overrides=None):
+    def run_flow(self, failure='', check=False, at_target=False, discover=False, repeat=False, overrides=None,
+                 health_results=None, health_after_install=False):
         with tempfile.TemporaryDirectory(prefix='gitlab-flow-test-') as directory:
             root = Path(directory)
             role = root / 'roles/gitlab_patch'
@@ -44,7 +65,10 @@ class GitLabPatchFlowTest(unittest.TestCase):
             ]
             backup_path.write_text(yaml.safe_dump(backup, sort_keys=False))
             version = UPGRADE_INPUTS['gitlab_patch_target_version' if at_target else 'gitlab_patch_expected_version']
-            (root / 'state.json').write_text(json.dumps({'version': version, 'events': [], 'failure': failure}))
+            (root / 'state.json').write_text(json.dumps({
+                'version': version, 'events': [], 'failure': failure,
+                'health_results': health_results or {}, 'health_after_install': health_after_install,
+            }))
             inputs = {
                 **({} if discover else UPGRADE_INPUTS),
                 'test_fixture_directory': str(root),
@@ -178,6 +202,85 @@ class GitLabPatchFlowTest(unittest.TestCase):
         self.assertEqual(reports[0]['status'], 'failed')
         self.assertIn('Require completed package configuration', reports[0]['failed_step'])
         self.assertNotIn('install', events)
+
+    def test_version_guards_stop_before_apt_and_backups(self):
+        expected = UPGRADE_INPUTS['gitlab_patch_expected_version']
+        target = UPGRADE_INPUTS['gitlab_patch_target_version']
+        cases = {
+            'unexpected_start': {'gitlab_patch_expected_version': '19.5.6-ee.0',
+                                 'gitlab_patch_upgrade_path': ['19.5.6-ee.0', target]},
+            'edition_change': {'gitlab_patch_target_version': '19.5.8-ce.0',
+                               'gitlab_patch_upgrade_path': [expected, '19.5.8-ce.0']},
+            'downgrade': {'gitlab_patch_target_version': '19.5.6-ee.0',
+                          'gitlab_patch_upgrade_path': [expected, '19.5.6-ee.0']},
+        }
+        for case, overrides in cases.items():
+            with self.subTest(case=case):
+                code, output, reports, events = self.run_flow(overrides=overrides)
+                self.assertNotEqual(code, 0, output)
+                report, = reports
+                self.assertEqual(report['status'], 'failed')
+                self.assertEqual(report['starting_version'], expected)
+                self.assertEqual(report['backups']['status'], 'not_started')
+                self.assertFalse(report['installation_attempted'])
+                self.assertEqual(events, ['packages'])
+
+    def test_health_prerequisites_block_backups_in_normal_and_check_mode(self):
+        for case, (probe, response) in HEALTH_FAILURES.items():
+            for check in (False, True):
+                with self.subTest(case=case, check=check):
+                    code, output, reports, events = self.run_flow(check=check, health_results={probe: response})
+                    self.assertNotEqual(code, 0, output)
+                    report, = reports
+                    self.assertEqual(report['status'], 'failed')
+                    self.assertEqual(report['failed_step'], HEALTH_FAILED_STEPS[probe])
+                    self.assertEqual(report['backups']['status'], 'not_started')
+                    self.assertEqual(report['verification']['status'], 'not_started')
+                    self.assertIsNone(report['final_version'])
+                    self.assertFalse(report['installation_attempted'])
+                    self.assertNotIn('backup', events)
+                    self.assertNotIn('install', events)
+                    if check:
+                        self.assertNotIn('refresh', events)
+                        self.assertIn('changed=0', output)
+
+    def test_failed_post_upgrade_health_retains_recovery_without_success(self):
+        for case in ('unfinished_schema', 'unknown_migrations', 'failed_dependency', 'unknown_readiness'):
+            probe, response = HEALTH_FAILURES[case]
+            with self.subTest(case=case):
+                code, output, reports, events = self.run_flow(
+                    health_results={probe: response}, health_after_install=True)
+                self.assertNotEqual(code, 0, output)
+                report, = reports
+                self.assertEqual(report['status'], 'failed')
+                self.assertEqual(report['verification']['status'], 'failed')
+                self.assertEqual(report['failed_step'], HEALTH_FAILED_STEPS[probe])
+                self.assertEqual(report['final_version'], UPGRADE_INPUTS['gitlab_patch_target_version'])
+                self.assertEqual(report['backups']['status'], 'created')
+                self.assertEqual(set(report['backups']['artifacts']), {'application', 'configuration'})
+                self.assertEqual(report['snapshot_reference'], UPGRADE_INPUTS['gitlab_patch_snapshot_reference'])
+                self.assertTrue(report['installation_attempted'])
+                self.assertIn('Keep writes and CI paused', report['maintenance'])
+                self.assertEqual(events.count('backup'), 1)
+                self.assertEqual(events.count('install'), 1)
+                self.assertEqual(events.count(probe), 2)
+
+    def test_unhealthy_target_fails_verification_without_mutations(self):
+        for case, (probe, response) in HEALTH_FAILURES.items():
+            with self.subTest(case=case):
+                code, output, reports, events = self.run_flow(at_target=True, health_results={probe: response})
+                self.assertNotEqual(code, 0, output)
+                self.assertIn('changed=0', output)
+                report, = reports
+                self.assertEqual(report['status'], 'failed')
+                self.assertEqual(report['verification']['status'], 'failed')
+                self.assertEqual(report['failed_step'], HEALTH_FAILED_STEPS[probe])
+                self.assertTrue(report['verification_only'])
+                self.assertFalse(report['installation_attempted'])
+                self.assertEqual(report['backups']['status'], 'skipped_verify_only')
+                self.assertEqual(report['backups']['artifacts'], {})
+                for mutation in ('refresh', 'backup', 'install'):
+                    self.assertNotIn(mutation, events)
 
 
 if __name__ == '__main__':

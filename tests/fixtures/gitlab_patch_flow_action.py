@@ -14,6 +14,8 @@ class ActionModule(ActionBase):
         args = self._task.args
         operation = self._task.action.removeprefix('gitlab_fake_')
         result = {'changed': False}
+        health_results = state['health_results'] if (
+            not state['health_after_install'] or 'install' in state['events']) else {}
 
         def record(event):
             state['events'].append(event)
@@ -56,12 +58,14 @@ class ActionModule(ActionBase):
                     state['failure'] == 'verification' and 'install' in state['events'])
                 result['stdout'] = 'down: puma: 1s' if unhealthy else '\n'.join(
                     f'run: {name}: (pid 42) 30s' for name in task_vars['gitlab_patch_required_services'])
+                result.update(health_results.get('services', {}))
             elif 'runner' in argv:
                 record('migrations')
                 result['stdout'] = 'GITLAB_PATCH_JSON=' + json.dumps({
                     'databases': [{'name': 'main', 'schema_complete': True, 'background_remaining': 0}],
                     'backup_path': '/var/opt/gitlab/backups',
                 })
+                result.update(health_results.get('migrations', {}))
             else:
                 record('diagnostic')
                 result['stdout'] = 'synthetic diagnostic output'
@@ -70,6 +74,8 @@ class ActionModule(ActionBase):
         elif operation == 'uri':
             record('readiness')
             result.update(status=200, json={'db_check': [{'status': 'ok'}]})
+            if 'readiness' in health_results:
+                result = {'changed': False, **health_results['readiness']}
         elif operation == 'stat':
             result['stat'] = {'exists': False}
         elif operation == 'backup':

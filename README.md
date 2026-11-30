@@ -116,7 +116,64 @@ do not exist yet. After a successful real run, run it again to check that no
 configuration changes are needed. Package metadata may refresh when its cache expires.
 Installed packages are kept at their existing versions; this is not an upgrade playbook.
 
+## Inspect a GitLab Runner host
+
+Run the standalone report without `sudo`:
+
+```bash
+set -o pipefail
+bash gitlab-runner-report.sh | tee gitlab-runner-report.txt
+```
+
+It gathers host resources and storage, the runner binary version, APT package
+information when available, the standard system service state, and a selected
+summary of `/etc/gitlab-runner/config.toml` and your `~/.gitlab-runner/config.toml`.
+Readable configurations show runner names, GitLab hostnames, executors and
+concurrency settings. Tokens, environment variables, raw configuration and service
+logs are omitted. It does not register or verify runners, contact GitLab, start jobs,
+change services, or inspect containers. Custom service names and configuration paths
+and other users' runners are outside scope.
+
+GNU `timeout` is required; the configuration summary also needs Python 3.11+.
+Inaccessible or failed checks do not stop the report. Exit codes are 0 for completed
+collection, 1 for a partial report, and 2 for invalid arguments. A local configuration
+entry does not confirm registration or connectivity. The optional `tee` command
+creates or overwrites the report file.
+
 ## Inspect GitLab before patching
+
+For a standalone report without Ansible, copy `gitlab-report.sh` to the Linux server
+and run:
+
+```bash
+set -o pipefail
+bash gitlab-report.sh | tee gitlab-report.txt
+```
+
+No `sudo` is required to run the script. It uses your account's existing permissions
+and continues when a check is inaccessible. GitLab environment, service, database
+and migration information may require permissions your account does not have; those
+checks are marked unavailable and the report exits with status 1. The script does
+not elevate privileges or change permissions.
+
+The script gathers information about an APT-installed GitLab server: OS, CPU count,
+load, memory, storage space and inodes, block devices, package and component versions,
+GitLab services, PostgreSQL version, database sizes and connections, database and
+background migration status, and listening TCP ports. PostgreSQL metrics cover the
+local bundled cluster; migration tasks use GitLab's configured databases. Background
+migration status tasks require GitLab 18.5 or later. Containers and source installs
+are outside scope.
+
+It performs no upgrades, restarts, configuration changes or migration execution.
+SQL metrics use a read-only transaction; `PGOPTIONS` also requests read-only database
+sessions for diagnostics. GitLab tasks may still write logs or caches. Configuration
+files are not printed, but the report includes internal hostnames, URLs and database
+names. The optional `tee` command creates or overwrites the output file.
+
+GNU `timeout` is required. Checks continue after failures and report unavailable
+information. Exit 0 means collection completed, 1 means a partial report, and 2 means
+invalid arguments. GitLab Rake tasks can take up to 180 seconds each. Collection
+success does not mean all migrations are applied or that the application is healthy.
 
 The separate `playbooks/patch_gitlab.yml` playbook runs the `gitlab_patch` role
 against APT-installed GitLab servers. Its default discovery action reports what is
@@ -145,3 +202,21 @@ strict verification. At-target reruns verify only; `--check` previews prerequisi
 without backups or package changes. Failures report recovery details and retain a
 nonzero exit status. Follow the [role maintenance and run instructions](roles/gitlab_patch/README.md)
 and validate upgrade/recovery on a disposable clone before production use.
+
+## GitLab validation status
+
+The upgrade implementation and T4.1 automated validation are complete. The latest
+local validation passed all 46 test methods, production `ansible-lint`, and both
+playbook syntax checks. Tests use synthetic responses and temporary backup artifacts.
+
+T4.2 (live upgrade and rerun) is awaiting a disposable GitLab clone and SSH/sudo
+access. `inventory/gitlab.yml` still contains an example hostname and empty upgrade
+inputs. To begin discovery, supply the clone hostname/IP or SSH alias, SSH user,
+existing key path or agent, and sudo method. Before the upgrade, record the reviewed
+source/target versions, readiness URL, maintenance and snapshot details, backup
+capacity, and a representative repository to read. Keep credentials outside the repo.
+
+T4.3 (recovery) remains pending after the clone upgrade exercise. Neither a live
+upgrade nor a restore has been demonstrated yet. See [TASKS.md](TASKS.md) for progress,
+[PLAN.md](PLAN.md) for scope, and the [role documentation](roles/gitlab_patch/README.md)
+for maintenance, execution, and recovery instructions.

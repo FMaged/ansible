@@ -1,7 +1,12 @@
 # GitLab security upgrade: Tasks
 
-Source: [PLAN.md](PLAN.md). Discovery already exists. These tasks extend the existing
-role. Completion and implementation notes are recorded below; complete tasks in order.
+Source: [PLAN.md](PLAN.md). These tasks extend the existing `gitlab_patch` role.
+Complete tasks in order. Notes record the state when each task was completed;
+earlier references to disabled installation describe the gates used during development.
+
+Current status: Stages 1–3 and T4.1 are complete. All 46 test methods, production lint,
+and both playbook syntax checks passed. T4.2 awaits a supplied disposable clone and
+SSH/sudo access; T4.3 follows that exercise. Live upgrade and recovery remain untested.
 
 ## Stage 1: Validate an upgrade request
 
@@ -200,7 +205,11 @@ and backups. Exercise check mode and confirm it changes no server configuration 
 APT metadata. Perform the real upgrade and verify version, health, and a repository
 read. Run again and require `changed=0`. Record versions, commands, and outcomes.
 This task requires a supplied test VM and SSH access; placeholders are not evidence.
-**Notes:** _(added after implementation)_
+**Notes:** Awaiting a supplied disposable GitLab clone and SSH/sudo access. The
+repository inventory still contains `gitlab.example.com` and empty upgrade inputs;
+no clone connection or version transition has been exercised. After discovery,
+record the reviewed target, readiness URL, maintenance/snapshot details, and a
+repository to read before running the preview, upgrade, and verification-only rerun.
 
 ### [ ] T4.3: Exercise recovery and finish the run instructions
 **What:** Test recovery on the clone and finalize the operator instructions.
@@ -210,4 +219,6 @@ backup, and configuration/secrets, following vendor guidance. Validate service h
 and representative repository data; record results and snapshot recovery boundaries.
 Document exact discovery, preview, upgrade, verification-only rerun, and recovery
 commands, including any external-storage recovery steps. Keep recovery operator-run.
-**Notes:** _(added after implementation)_
+**Notes:** Not started; depends on T4.2 and its recorded starting version, recovery
+artifacts, snapshot, and external-storage coverage. Existing run instructions describe
+the procedure but are not evidence of a successful restore.

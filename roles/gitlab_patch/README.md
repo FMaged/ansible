@@ -9,8 +9,13 @@ refreshing APT metadata, creating backups, installing packages, or claiming
 post-upgrade verification.
 
 The role requires gathered facts, root access through `become`, and `python3-apt`
-on the server for package facts. It installs no Ansible dependencies. Exercise the
-completed flow and recovery on a disposable clone (T4.2/T4.3) before production use.
+on the server for package facts. It installs no Ansible dependencies.
+
+Automated validation through T4.1 passed all 46 test methods, production lint, and
+both playbook syntax checks. Live upgrade and recovery remain untested: T4.2 awaits
+a supplied disposable clone and SSH/sudo access, and T4.3 follows that exercise.
+Complete both before production use. See [the task record](../../TASKS.md) for status
+and [the repository README](../../README.md) for the connection details needed to begin.
 
 ## Input
 

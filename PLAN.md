@@ -8,7 +8,14 @@ Extend the existing `gitlab_patch` role to upgrade one APT-installed GitLab serv
 to an explicitly selected security-fixed version, with a maintenance window,
 backups, and verification. The operator creates the VM snapshot before running Ansible.
 
-Discovery is implemented today. The upgrade tasks described here are not implemented yet.
+Discovery and the complete reviewed upgrade sequence are implemented. Stages 1–3
+and automated validation in T4.1 are complete: all 46 test methods, production lint,
+and both playbook syntax checks passed. These tests use synthetic local responses.
+
+T4.2 is awaiting a supplied disposable GitLab clone and SSH/sudo access. A live
+upgrade, verification-only rerun, and recovery exercise have not been performed;
+T4.2 and T4.3 remain open. See [TASKS.md](TASKS.md) for implementation notes and
+[the role run instructions](roles/gitlab_patch/README.md) for operator prerequisites.
 
 ## MVP Features
 

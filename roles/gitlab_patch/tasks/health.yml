@@ -1,11 +1,16 @@
 ---
 - name: Read required service status
   ansible.builtin.command:
-    argv: [timeout, '120', /opt/gitlab/bin/gitlab-ctl, status]
+    argv: [timeout, --kill-after=10, '120', /opt/gitlab/bin/gitlab-ctl, status]
   register: gitlab_patch_services
   changed_when: false
   check_mode: false
   failed_when: false
+  retries: "{{ (gitlab_patch_health_attempts | default(1) | int) - 1 }}"
+  delay: "{{ gitlab_patch_health_delay | default(0) }}"
+  until: >-
+    gitlab_patch_services | gitlab_patch_service_errors(gitlab_patch_required_services) | length == 0
+    or gitlab_patch_services.attempts | default(1) >= (gitlab_patch_health_attempts | default(1) | int)
 
 - name: Require all configured GitLab services to be running
   ansible.builtin.assert:
@@ -17,6 +22,7 @@
   ansible.builtin.command:
     argv:
       - timeout
+      - --kill-after=10
       - '300'
       - /opt/gitlab/bin/gitlab-rails
       - runner
@@ -26,6 +32,12 @@
   check_mode: false
   failed_when: false
   no_log: true
+  retries: "{{ (gitlab_patch_health_attempts | default(1) | int) - 1 }}"
+  delay: "{{ gitlab_patch_health_delay | default(0) }}"
+  # let the assertion fail safely instead of exposing a module message on retry exhaustion
+  until: >-
+    gitlab_patch_database_probe | gitlab_patch_migration_errors | length == 0
+    or gitlab_patch_database_probe.attempts | default(1) >= (gitlab_patch_health_attempts | default(1) | int)
 
 - name: Require known and completed migrations
   ansible.builtin.assert:
@@ -51,6 +63,11 @@
   failed_when: false
   check_mode: false
   no_log: true
+  retries: "{{ (gitlab_patch_health_attempts | default(1) | int) - 1 }}"
+  delay: "{{ gitlab_patch_health_delay | default(0) }}"
+  until: >-
+    gitlab_patch_health_readiness | gitlab_patch_readiness_ok
+    or gitlab_patch_health_readiness.attempts | default(1) >= (gitlab_patch_health_attempts | default(1) | int)
 
 - name: Require successful structured readiness results
   ansible.builtin.assert:

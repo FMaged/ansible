@@ -124,7 +124,7 @@ Per the stage gate, installation stays disconnected from main.yml until T3.3;
 T3.2 adds post-upgrade verification first. Tests use a fake APT module; no packages
 were installed, and real package hooks remain for clone validation in T4.2.
 
-### [ ] T3.2: Verify the upgraded instance
+### [x] T3.2: Verify the upgraded instance
 **What:** Implement strict post-upgrade checks in `verify.yml`.
 **Why:** Installing a package is not sufficient evidence that GitLab is usable.
 **How:** Re-read the installed version and verify it matches the target. Check required
@@ -132,9 +132,19 @@ services, database migrations, background migrations, and HTTP readiness. Use bo
 waits and fail on unknown or unsuccessful results. Reuse this task file for reruns
 already at the target. A check-mode preview must not claim the target was installed
 or that post-upgrade verification passed.
-**Notes:** _(added after implementation)_
+**Notes:** Added verify.yml with fresh package-result checks, preserved edition,
+Debian target-version comparison, and reused strict health/migration/readiness probes
+with bounded attempts and delays. Reports reset on every invocation, retain safe
+failure details, and never claim verification under check mode. Verification-only
+reruns report changed=0. Tests caught and fixed stale host facts masking fresh
+package discovery; verification now reads the registered module result directly.
+All 28 existing regression tests passed; all seven new verification test methods
+passed after that fix. Production lint, both playbook syntax checks, and Ansible
+review pass. Tests use synthetic package/probe responses; no live GitLab verification
+was performed. Installation and verification remain disconnected until T3.3; clone
+validation remains T4.2. Existing unrelated root README changes are excluded.
 
-### [ ] T3.3: Connect the sequence and report failures
+### [x] T3.3: Connect the sequence and report failures
 **What:** Wire the complete action flow and extend the existing report.
 **Why:** Operators need to know whether to resume work or begin recovery.
 **How:** Route real upgrades through discovery, prechecks, backups, installation, and
@@ -143,7 +153,20 @@ versions, advisory references, backup artifacts, snapshot reference, and the fai
 step when applicable. Preserve a failed playbook exit status after reporting; do not
 automatically restore data or reopen access on failure. Document resuming writes/CI
 only after verification succeeds and the maintenance state to retain on failure.
-**Notes:** _(added after implementation)_
+**Notes:** Connected discovery, package/health/capacity prechecks, fresh backups,
+exact-version installation, and strict verification. Reports reset per invocation
+and retain starting/target/observed final versions, advisory/path/snapshot references,
+partial backup metadata, installation-attempted state, and the underlying failed
+task. Reporting is followed by an explicit fatal task on failure. At-target reruns
+skip APT, capacity checks, and backups; verification also rejects incomplete dpkg
+configuration. Check mode reports only a preview. Documented operator-controlled
+reopening after verification and retained maintenance on failure, including cases
+where an unreachable host or controller interruption prevents a final report.
+All 42 test methods pass, including seven connected-flow tests covering ordering,
+discovery, check mode, reruns, and failures across the sequence. Production lint,
+both playbook syntax checks, and the Stage 3 Ansible review pass. Tests use synthetic
+server responses; live upgrade and recovery remain T4.2/T4.3. Unrelated root README
+edits are excluded.
 
 ## Stage 4: Validate execution and recovery
 

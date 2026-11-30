@@ -1,27 +1,29 @@
-# GitLab discovery and upgrade preparation
+# GitLab discovery and reviewed upgrades
 
 Inspect an existing GitLab CE or EE Linux package installation on Debian or Ubuntu.
-The `gitlab_patch` role implements discovery, upgrade prechecks, and fresh backups.
-An explicit `upgrade` action validates prerequisites and creates backups in a real
-run, then fails with an unavailable-action message. Package installation is implemented
-in a separate task file but remains disconnected until Stage 3 is complete; final
-verification is not implemented yet. Under `--check`, it skips backups and also stops.
-A normal upgrade request may refresh APT metadata. The role requires gathered facts,
-root access through `become`, and `python3-apt` on the server for package facts.
-It installs no dependencies.
+The default `discover` action is read-only. An explicit `upgrade` action now runs
+package prechecks, health and capacity checks, fresh backups, exact-version package
+installation, and post-upgrade verification. If the target is already installed,
+it performs verification only. Under `--check`, it previews prerequisites without
+refreshing APT metadata, creating backups, installing packages, or claiming
+post-upgrade verification.
+
+The role requires gathered facts, root access through `become`, and `python3-apt`
+on the server for package facts. It installs no Ansible dependencies. Exercise the
+completed flow and recovery on a disposable clone (T4.2/T4.3) before production use.
 
 ## Input
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `gitlab_patch_action` | `discover` | `discover` inspects the server; `upgrade` validates the request, may refresh APT metadata, creates backups in a real run, and currently stops before installing packages. |
+| `gitlab_patch_action` | `discover` | `discover` inspects the server; `upgrade` performs one reviewed upgrade step, or verifies an already installed target. |
 | `gitlab_patch_expected_version` | Unset | Required for upgrade: exact installed stable APT package version, including `-ce.0` or `-ee.0`. |
 | `gitlab_patch_target_version` | Unset | Required for upgrade: exact selected stable APT package version, including the edition suffix. |
 | `gitlab_patch_advisory_urls` | Unset | Required for upgrade: nonempty list of vendor advisory HTTPS URLs reviewed for the target. |
 | `gitlab_patch_upgrade_path_url` | Unset | Required for upgrade: HTTPS reference used to review the path, such as GitLab's upgrade-path documentation/tool. |
 | `gitlab_patch_upgrade_path` | Unset | Required for upgrade: ordered list of exact APT package versions, including the starting release and required stops. |
 | `gitlab_patch_snapshot_reference` | Unset | Required for upgrade: your existing VM snapshot reference. |
-| `gitlab_patch_readiness_url` | Empty string | Optional full URL such as `https://gitlab.example.com/-/readiness?all=1`. An empty value skips HTTP checks. |
+| `gitlab_patch_readiness_url` | Empty string | Optional for discovery, required for upgrade; use the instance readiness endpoint with `?all=1`. |
 
 Discovery does not require upgrade inputs. `inventory/gitlab.yml` leaves them empty
 until actual deployment values are known. Unknown actions are rejected. Upgrade
@@ -57,12 +59,11 @@ unverified for a real upgrade; missing cached versions fail the preview. Depende
 auto-installation is disabled for the metadata refresh.
 
 If the target is already installed, the result selects `verify_only` and skips all
-APT operations, even when the target has disappeared from repository metadata. Both
-paths run health and migration checks; verification-only skips capacity checks
-and backup creation. Final post-upgrade verification remains pending, so both paths
-still fail at the installation guard. Successful prechecks do not authorize reopening
-service. Reports are exposed as `gitlab_patch_precheck_report` and
-`gitlab_patch_backup_report`.
+APT operations, even when the target has disappeared from repository metadata. It
+also skips capacity checks and backup creation, and goes directly to bounded
+post-upgrade verification in a normal run. Under `--check`, post-upgrade verification
+is skipped even when the target is already installed. For a pending installation,
+health and capacity prerequisites run in both normal and check mode.
 
 The readiness request runs from the GitLab server. Its address must be allowed by
 GitLab's monitoring endpoint configuration. TLS certificates are verified; use a
@@ -97,8 +98,8 @@ universal default can establish enough space. At-target verification skips this 
 - Optional HTTP readiness status.
 
 Results are printed and exposed as the host fact `gitlab_patch_report`. Failed
-diagnostic commands retain their return code, output, and error message. A successful
-playbook run means collection completed, not that the instance is healthy, patched,
+diagnostic commands retain their return code, output, and error message. For discovery,
+a successful playbook run means collection completed, not that the instance is healthy, patched,
 backed up, or ready to upgrade. Empty or failed observations require investigation.
 
 The background migration task uses `list` on GitLab 18.9 and later and `status` on
@@ -109,12 +110,11 @@ instructions. Database migration output also needs review for entries marked `do
 ## Scope
 
 The default `discover` action issues diagnostic commands only and does not refresh
-APT metadata. The `upgrade` action can refresh metadata as described above. A real
-upgrade request also creates backups after successful prechecks. Neither
-action installs packages, restarts services, reconfigures GitLab, or executes migrations
-in the current implementation.
-Normal SSH, sudo, HTTP, and application logging may still occur during inspection.
-Read-only commands also execute under `--check`, so check mode produces a report.
+APT metadata. A real `upgrade` refreshes metadata when needed, creates fresh backups,
+and installs the exact selected package. Normal package hooks reconfigure GitLab,
+restart services as needed, and execute migrations. Check mode skips all those
+mutations; read-only prerequisite probes still run. Normal SSH, sudo, HTTP, and
+application logging can occur during inspection.
 
 Use this first on a single-node Linux package installation. Multi-node and Geo
 deployments need topology-specific checks and upgrade sequencing. These results
@@ -122,14 +122,13 @@ cover only the selected host, not every component of a distributed installation.
 
 An APT candidate is not an approved upgrade target or proof of a CVE fix. Next, review
 current vendor advisories, choose a fixed release, check required upgrade stops and
-background migrations, and establish backups and recovery before implementing updates.
+background migrations, and establish backups and recovery before running an upgrade.
 
-## Exact package installation (not yet connected)
+## Exact package installation
 
 `tasks/upgrade.yml` installs `gitlab-ce` or `gitlab-ee` at the exact reviewed APT
-version. The public playbook does not call it yet: Stage 3 must finish verification
-and failure reporting before package changes are enabled. Do not invoke the task
-file directly to bypass that guard.
+version after prechecks and backups succeed. Use the public playbook so every
+prerequisite runs; do not invoke the task file directly.
 
 The task requires matching package-precheck and completed-backup records, including
 both application and configuration artifacts. Check mode and verification-only runs
@@ -148,7 +147,80 @@ behavior is left intact, so capacity budgets must include package-hook backups t
 See [GitLab's Linux package upgrade procedure](https://docs.gitlab.com/update/package/).
 Package output is hidden because hooks may print sensitive configuration details.
 APT failure remains a failed run; successful package installation alone does not
-establish service readiness. Strict post-upgrade verification is T3.2.
+establish service readiness.
+
+## Post-upgrade verification
+
+`tasks/verify.yml` re-reads package facts, requires exactly the original GitLab edition,
+and compares its installed version with the target using Debian version rules. It
+also requires dpkg to report a fully installed package without error flags, rejecting
+unpacked or half-configured packages after failed hooks. It preserves the
+starting-version facts for recovery reporting. The same task file supports
+verification-only reruns without backups or installation.
+
+After the version matches, it reuses the strict service, schema/background migration,
+and structured readiness checks. Each probe gets at most `gitlab_patch_verify_attempts`
+attempts (default `6`, allowed `1`–`60`), separated by `gitlab_patch_verify_delay`
+seconds (default `10`, allowed `0`–`60`). Service and Rails commands have respective
+120-second and 300-second timeouts, with forced termination after 10 further seconds;
+HTTP requests have a 15-second socket timeout. These are per-probe limits, not a
+single overall maintenance deadline. Prechecks retain one attempt. Failed, unfinished,
+unavailable, and unknown results cannot pass verification when attempts run out.
+No task starts services or executes migrations to make the checks pass.
+
+`gitlab_patch_verify_report` records the package, target, observed final version, and
+status (`in_progress`, `verified`, `failed`, or `skipped_check_mode`). A failure records
+the task name and keeps a failed playbook exit status; raw Rails/HTTP responses are
+hidden. Every invocation resets the report so an earlier success cannot survive a
+failed or skipped verification. Under `--check`, all verification probes are skipped
+and the final version remains null: the preview establishes neither installation nor
+post-upgrade health. Verification settings are checked before any server operations.
+Keep maintenance controls in place until the complete flow succeeds.
+
+## Running the complete sequence
+
+Populate the inventory connection and readiness settings, then store the reviewed
+upgrade inputs in an operator-managed `upgrade-inputs.yml` file. Include the expected
+and target versions, advisory/path references, snapshot reference, and capacity
+budgets described above. Keep credentials and backup contents out of that file.
+After completing the maintenance procedure, run:
+
+```bash
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml -e gitlab_patch_action=discover
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml -e @upgrade-inputs.yml -e gitlab_patch_action=upgrade --check --diff
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml -e @upgrade-inputs.yml -e gitlab_patch_action=upgrade
+```
+
+Repeating the last command with the same reviewed inputs verifies an already
+installed target and must report `changed=0`. It creates no new backups and does
+not retrieve the previous run's recovery record; retain the original `recovery.json`
+and off-host references. Add `--ask-become-pass` if sudo requires a password.
+
+## Outcomes and failure reports
+
+`gitlab_patch_report` retains the existing discovery format for `discover`. Upgrade
+reports include starting, expected, target, and observed final versions; advisory
+and upgrade-path references; snapshot reference; backup identifiers, paths, sizes,
+and timestamps; installation-attempted and verification-only flags; and the failed
+task when present. Raw package, Rails, and HTTP responses are excluded.
+
+| Upgrade status | Meaning and operator action |
+| --- | --- |
+| `preview` | Prerequisites passed under check mode. No installation or post-upgrade verification is established. Keep maintenance controls for the real upgrade. |
+| `verified` | Target version, package configuration, services, migrations, and readiness passed. Complete representative repository reads and controlled application write/CI checks before reopening access and resuming jobs. |
+| `failed` | A discovery, precheck, backup, installation, or verification task failed. The report is printed and the playbook exits nonzero. Keep writes and CI paused; investigate or follow the recorded operator recovery procedure. |
+| `validation_pending` | The report was reset before input validation. Invalid inputs stop before server operations and before the full operational report; use Ansible's validation error. This status is never success. |
+
+Every upgrade invocation clears earlier outcomes before validating inputs. Backup
+or verification failures retain the underlying failed task rather than only the
+outer abort task. Partial backup metadata remains available. A null final version
+means post-upgrade verification did not observe it; after an installation attempt,
+package state may have changed despite failure. Do not infer an automatic rollback.
+
+An unreachable host, controller interruption, or invalid task definition can prevent
+Ansible's report handler from running. Preserve the earlier backup report and
+protected recovery record; missing or incomplete reports never authorize reopening.
+The role never restores data, removes maintenance controls, or unpauses runners.
 
 ## Fresh backup behavior
 
@@ -177,18 +249,18 @@ Keep writes paused using the maintenance procedure below.
 On success, the report records artifact IDs, paths, sizes, modification times as Unix
 seconds, starting package/version/edition, advisory/path references, and the operator's
 snapshot reference. A root-only `recovery.json` in the run's configuration directory
-persists that record. Protect and copy these artifacts off-host before installation
-is enabled. The record identifies the old package; it does not download or retain a
-package binary. Backup command success and file checks do not prove archive contents,
+persists that record. The sequence proceeds directly from verified local backups to
+installation. Arrange protected off-host copies or replication independently; the role
+does not copy archives off-host or pause between backup and installation. The record
+identifies the old package; it does not download or retain a package binary.
+Backup command success and file checks do not prove archive contents,
 external-storage coverage, or a tested restore; T4.2/T4.3 still require clone evidence.
 
 ## Maintenance and recovery prerequisites
 
-This is the operator procedure for the planned upgrade flow. Installation remains
-disconnected and post-upgrade verification is unimplemented; the current `upgrade` action
-deliberately fails after prechecks and backup preparation. Do not interpret that failure
-as a completed upgrade. Validate the full procedure on a disposable clone in T4.2
-and T4.3 before using the completed flow on production.
+Validate this procedure on a disposable clone in T4.2 and T4.3 before using the
+completed flow on production. Backup creation and a successful automated report
+do not establish that recovery has been tested.
 
 ### Prepare the maintenance record
 
@@ -304,7 +376,7 @@ creation and healthy prechecks alone do not demonstrate a successful restore.
 | Package/version/path consistency, service status, structured readiness, migration state, free-space budgets | Automated prechecks; results describe the selected host at check time. |
 | Advisory applicability, complete upgrade path, paused jobs/writes, snapshot existence/consistency, external coverage, usable old package, and tested recovery | Operator attestations recorded outside Ansible; input validation does not prove them. |
 | Fresh identifiable archives | Backup command results, exact application filename, and a dedicated configuration directory are checked; this does not establish restorability. |
-| Installation/post-upgrade results | Exact-package task implemented but disconnected pending Stage 3 completion; post-upgrade verification remains pending. |
+| Installation/post-upgrade results | Automated exact-package installation followed by strict verification; failures retain a nonzero exit status and recovery metadata. |
 | Restore success and permission to resume service | Operator validation, including the clone recovery exercise; never implied by a snapshot reference or successful backup command. |
 
 ## Local validation tests
@@ -320,8 +392,14 @@ current-user ownership checks, covering artifact identity, failures, private out
 and skipped execution. Tests do not connect to GitLab, refresh real APT metadata,
 or install packages. Installation tests substitute a local fake APT module to check
 exact arguments, prerequisite gates, skipped runs, and failure propagation; they do
-not exercise real package hooks. Versions in the fixtures are examples, not a recommended
-upgrade target.
+not exercise real package hooks. Verification tests substitute package facts and health
+responses to exercise fresh version checks, transient recovery, retry exhaustion,
+unknown results, hidden output, check mode, and read-only reruns. Versions in the
+fixtures are examples, not a recommended upgrade target. Flow tests run the connected
+role with local action-plugin substitutes for server probes and APT. They replace
+artifact creation inside the backup block while retaining its skip conditions and
+rescue behavior; the separate backup tests validate real temporary artifacts. Flow
+tests cover ordering, failure reporting, check mode, default discovery, and reruns.
 
 ## References
 

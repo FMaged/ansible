@@ -5,8 +5,6 @@ import subprocess
 import tempfile
 import unittest
 
-import yaml
-
 from test_gitlab_patch_inputs import REPOSITORY, UPGRADE_INPUTS
 
 
@@ -128,16 +126,6 @@ class GitLabPatchUpgradeTest(unittest.TestCase):
                 self.assertNotEqual(code, 0, output)
                 self.assertIsNotNone(invocation)
                 self.assertIn("installation failed or returned an unknown result", output)
-
-    def test_public_entrypoint_does_not_enable_installation_before_stage_completion(self):
-        tasks = yaml.safe_load((REPOSITORY / "roles/gitlab_patch/tasks/main.yml").read_text())
-        def walk(items):
-            for task in items:
-                yield task
-                yield from walk(task.get("block", []))
-        self.assertFalse(any(task.get("ansible.builtin.import_tasks") == "upgrade.yml" for task in walk(tasks)))
-        self.assertTrue(any("ansible.builtin.fail" in task for task in tasks))
-
 
 if __name__ == "__main__":
     unittest.main()

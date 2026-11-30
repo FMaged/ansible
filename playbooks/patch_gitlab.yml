@@ -1,5 +1,5 @@
 ---
-- name: Discover GitLab before planning a security upgrade
+- name: Discover GitLab or perform one reviewed security upgrade
   hosts: gitlab_servers
   become: true
   gather_facts: true

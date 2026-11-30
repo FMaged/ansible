@@ -118,9 +118,9 @@ Installed packages are kept at their existing versions; this is not an upgrade p
 
 ## Inspect GitLab before patching
 
-The separate `playbooks/patch_gitlab.yml` playbook runs the `gitlab_patch` discovery
-role against APT-installed GitLab servers. This first stage reports what is installed
-and what needs review; it does not apply patches.
+The separate `playbooks/patch_gitlab.yml` playbook runs the `gitlab_patch` role
+against APT-installed GitLab servers. Its default discovery action reports what is
+installed and what needs review; it does not apply patches.
 
 Edit `inventory/gitlab.yml` with your existing GitLab server's address and SSH user.
 That user must already have sudo access. Optionally set `gitlab_patch_readiness_url`
@@ -139,8 +139,9 @@ any diagnostic errors. No server needs to run the initial setup playbook first.
 Read the [role documentation](roles/gitlab_patch/README.md) for requirements and
 limitations. The report does not certify CVE remediation or authorize an upgrade.
 
-An explicit `gitlab_patch_action=upgrade` now validates the package/version request
-and its recorded advisory and upgrade-path references. Normal upgrade requests can
-refresh APT metadata; `--check` uses cached metadata only. Actual installation remains
-disabled until the backup, health checks, and upgrade tasks are implemented. See the
-role documentation for required inputs and the precheck report.
+An explicit `gitlab_patch_action=upgrade` now performs one reviewed package upgrade:
+prechecks, fresh application/configuration backups, exact-version installation, and
+strict verification. At-target reruns verify only; `--check` previews prerequisites
+without backups or package changes. Failures report recovery details and retain a
+nonzero exit status. Follow the [role maintenance and run instructions](roles/gitlab_patch/README.md)
+and validate upgrade/recovery on a disposable clone before production use.

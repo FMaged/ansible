@@ -1,8 +1,14 @@
 ---
 argument_specs:
   main:
-    short_description: Inspect GitLab or validate a future upgrade request
+    short_description: Inspect GitLab or perform one reviewed package upgrade with backups and verification
     options:
+      gitlab_patch_verify_attempts:
+        type: int
+        description: Maximum attempts per post-upgrade health probe, from 1 to 60.
+      gitlab_patch_verify_delay:
+        type: int
+        description: Seconds between post-upgrade health attempts, from 0 to 60.
       gitlab_patch_required_services:
         type: list
         elements: str
@@ -16,7 +22,7 @@ argument_specs:
       gitlab_patch_action:
         type: str
         choices: [discover, upgrade]
-        description: Operation to request; upgrade remains unavailable until its tasks are implemented.
+        description: Discover the installed instance or perform one explicitly reviewed upgrade step.
       gitlab_patch_expected_version:
         type: str
         description: Exact starting APT package version, required for upgrade.

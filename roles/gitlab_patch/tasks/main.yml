@@ -1,8 +1,23 @@
 ---
+- name: Initialize this upgrade run without retaining previous results
+  ansible.builtin.set_fact:
+    gitlab_patch_report: {action: upgrade, status: validation_pending}
+    gitlab_patch_run_status: in_progress
+    gitlab_patch_failed_step: null
+    gitlab_patch_package_name: null
+    gitlab_patch_package_version: null
+    gitlab_patch_release_version: null
+    gitlab_patch_verification_only: false
+    gitlab_patch_install_attempted: false
+    gitlab_patch_precheck_report: {}
+    gitlab_patch_backup_report: {status: not_started, artifacts: {}}
+    gitlab_patch_verify_report: {status: not_started, final_version: null}
+  when: gitlab_patch_action == 'upgrade'
+
 - name: Validate the requested action and inputs
   ansible.builtin.import_tasks: validate.yml
 
-- name: Check the requested upgrade step
+- name: Perform one reviewed upgrade step or verify the installed target
   when: gitlab_patch_action == 'upgrade'
   block:
     - name: Discover the installed GitLab package before upgrade checks
@@ -15,8 +30,9 @@
       ansible.builtin.debug:
         var: gitlab_patch_precheck_report
 
-    - name: Enforce health and migration prerequisites
+    - name: Enforce health and migration prerequisites before an installation
       ansible.builtin.import_tasks: health.yml
+      when: not gitlab_patch_verification_only
 
     - name: Check capacity before creating recovery artifacts
       ansible.builtin.import_tasks: capacity.yml
@@ -29,15 +45,42 @@
       ansible.builtin.debug:
         var: gitlab_patch_backup_report
 
-- name: Refuse an upgrade until its tasks are implemented
+    - name: Install the exact reviewed package
+      ansible.builtin.import_tasks: upgrade.yml
+
+    - name: Verify the installed target
+      ansible.builtin.import_tasks: verify.yml
+
+    - name: Require completed verification or an explicitly skipped preview
+      ansible.builtin.assert:
+        that: gitlab_patch_verify_report.status == ('skipped_check_mode' if ansible_check_mode else 'verified')
+        fail_msg: The upgrade sequence did not produce the required verification result.
+
+    - name: Record the completed run outcome
+      ansible.builtin.set_fact:
+        gitlab_patch_run_status: "{{ 'preview' if ansible_check_mode else 'verified' }}"
+
+  rescue:
+    - name: Retain the failed task without exposing command output
+      ansible.builtin.set_fact:
+        gitlab_patch_run_status: failed
+        gitlab_patch_failed_step: >-
+          {{ gitlab_patch_verify_report.failed_step | default(
+             gitlab_patch_backup_report.failed_step | default(ansible_failed_task.name)) }}
+
+  always:
+    - name: Present the upgrade outcome and recovery references
+      ansible.builtin.import_tasks: report.yml
+
+- name: Preserve failure after presenting the upgrade report
   ansible.builtin.fail:
     msg: >-
-      Package prechecks completed, but the upgrade action is not implemented yet.
-      Package installation is implemented but remains disconnected until Stage 3 is complete.
-      Post-upgrade verification is not implemented yet.
-      See gitlab_patch_backup_report for created or skipped backups. No package changes were performed.
-      APT metadata may have refreshed in a normal run.
-  when: gitlab_patch_action == 'upgrade'
+      GitLab upgrade failed at {{ gitlab_patch_failed_step }}.
+      Keep writes and CI paused. See gitlab_patch_report and the retained recovery record;
+      recovery and reopening access are operator-run actions.
+  when:
+    - gitlab_patch_action == 'upgrade'
+    - gitlab_patch_run_status == 'failed'
 
 - name: Inspect GitLab without upgrading it
   when: gitlab_patch_action == 'discover'

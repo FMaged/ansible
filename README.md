@@ -1,146 +1,78 @@
-# Basic server setup
+# Server setup and GitLab upgrades
 
-One Ansible playbook prepares an existing Debian or Ubuntu server:
+Ansible code for Debian and Ubuntu servers. It does two separate jobs:
 
-1. Create an admin user and add your SSH public key.
-2. Grant that user passwordless sudo.
-3. Verify a new SSH connection and sudo access as that user.
-4. Disable SSH password authentication and root login, then reconnect to verify access.
-5. Install Docker Engine, Buildx, and Compose, enable Docker at boot, and verify it responds.
-
-VM creation, applications, databases, and firewall configuration are outside this setup.
-
-## Reusable roles
-
-`playbooks/server.yml` coordinates three independent roles. It keeps the initial
-login, switch to the admin account, and connection checks in the playbook.
-
-| Role | Purpose | Inputs |
+| Playbook | Inventory | What it does |
 | --- | --- | --- |
-| `admin_account` | Create an administrator, add SSH keys, and grant passwordless sudo | Required: `admin_account_name`, `admin_account_public_key` (key content). Optional: `admin_account_shell` (defaults to `/bin/bash`). |
-| `ssh_hardening` | Require SSH keys and disable root login | `ssh_hardening_config_path` (defaults to `/etc/ssh/sshd_config`), `ssh_hardening_service_name` (defaults to `ssh`). |
-| `docker_engine` | Install and verify Docker Engine, Buildx, and Compose | `docker_engine_repository_url` and `docker_engine_repository_suite` (default to the official repository for the detected distribution and release). |
+| `playbooks/server.yml` | `inventory/hosts.yml` | Prepares a new server |
+| `playbooks/patch_gitlab.yml` | `inventory/gitlab.yml` | Inspects or upgrades GitLab ([guide](roles/gitlab_patch/README.md)) |
 
-Each role has `defaults/main.yml`, `meta/argument_specs.yml`, and `tasks/main.yml`.
-SSH and Docker also own their handlers. All role inputs use the role name as a prefix.
-The existing inventory settings stay the same; the server playbook maps them to role inputs.
-
-To use a role in another playbook, enable `become: true` and gather facts first.
-For example, this installs Docker without creating an account or changing SSH:
-
-```yaml
----
-- name: Install Docker on existing servers
-  hosts: servers
-  become: true
-  gather_facts: true
-  roles:
-    - role: docker_engine
-```
-
-Run from this repository so `ansible.cfg` finds `roles/`. For another repository,
-copy the desired role directory, configure its roles path, and install any required
-collections (`admin_account` needs `ansible.posix` from `requirements.yml`).
-
-All roles target Debian or Ubuntu; SSH and Docker require systemd. Before using
-`ssh_hardening` separately, install OpenSSH and verify a fresh key-only SSH login
-and sudo access as a non-root administrator. Flush its handler and reconnect afterward,
-as the server playbook does. The role changes SSH configuration; the caller is responsible
-for verifying access. Docker refreshes apt metadata through its handler before installing
-packages; its handler flush also runs any other pending handlers in the play.
-
-## Before running
-
-Use a fresh server with systemd, Python 3, working SSH access, and outbound HTTPS access.
-Wait for the provider's initial setup or cloud-init to finish. The initial account must
-be root or have sudo access; if it is root, sudo does not need to be installed yet.
-Use a release supported by Docker's [Debian](https://docs.docker.com/engine/install/debian/)
-or [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) packages. Existing installations
-of Docker from distribution packages are outside this playbook's scope.
-
-On your computer, install Ansible Core 2.19 or newer and the required collection:
+You need Ansible Core 2.19 or newer on your computer:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml
 ```
 
-Edit `inventory/hosts.yml`:
+## Server setup
 
-- `ansible_host`: your server's IP address or hostname.
-- `admin_user`: your desired admin username; defaults to `deploy`.
-- `admin_public_key_file`: path to your public key on your computer.
+The playbook runs these steps:
 
-The matching private key must be available through your SSH agent or `--private-key`.
-Never copy the private key to the server or put it in this repository. Keep host-key
-checking enabled; connect with SSH first and verify the host fingerprint with your provider.
+1. `admin_account`: creates the admin user, adds your SSH key, gives passwordless sudo.
+2. Logs in again as that user to prove the key and sudo work.
+3. `ssh_hardening`: turns off password login and root login, then reconnects.
+4. `docker_engine`: installs Docker, Buildx and Compose from Docker's repository.
 
-## First run
+Set these in `inventory/hosts.yml`: `ansible_host`, `admin_user` and
+`admin_public_key_file`. Connect once with plain SSH first to accept the host key.
 
-From this directory, replace `root` with the server's initial login account:
+First run (replace `root` with the server's initial account):
 
 ```bash
 ansible-playbook -i inventory/hosts.yml playbooks/server.yml -e bootstrap_user=root
 ```
 
-If the initial account needs a sudo password, add `--ask-become-pass`. If its SSH login
-needs a password, add `--ask-pass`. The admin verification still requires SSH key access.
-Use `bootstrap_user` for the initial account; do not override `ansible_user`, because
-the playbook switches to the admin account before changing SSH settings.
+Add `--ask-pass` or `--ask-become-pass` if that account needs a password.
 
-The new admin has full passwordless sudo access. Run Docker using `sudo docker`;
-the playbook does not need to add anyone to the Docker group.
-
-## Later runs and checks
-
-Later runs connect directly as the admin user:
+Later runs:
 
 ```bash
 ansible-playbook -i inventory/hosts.yml playbooks/server.yml
 ```
 
-Check syntax without connecting to the server:
+`--check --diff` previews changes, but only on an already configured server.
+Use `sudo docker` on the server. Installed packages are not upgraded.
+
+## Report scripts
+
+Copy one to a server and run it without `sudo`. Neither changes services or
+configuration.
 
 ```bash
-ansible-playbook -i inventory/hosts.yml playbooks/server.yml --syntax-check
+bash gitlab-report.sh          # GitLab server
+bash gitlab-runner-report.sh   # GitLab Runner host
+```
+
+Exit code 0 means complete, 1 means some checks were unavailable, 2 means wrong
+arguments. The GitLab report contains internal hostnames and database names. The
+runner report leaves out tokens.
+
+## Workarounds
+
+| Problem | What the code does |
+| --- | --- |
+| A bad SSH change can lock you out | Tests a fresh admin login before and after changing SSH. |
+| `sshd` uses the first value it reads | Writes the settings at the top of `sshd_config`, above included files. |
+| A new server has no admin user yet | Uses `bootstrap_user` for the first play, then switches to the admin. Do not override `ansible_user`. |
+| Docker's repository is unknown to APT until a refresh | Runs the refresh handler right after adding the repository, before installing. |
+
+## Checks
+
+```bash
 ansible-lint
+python3 -m unittest discover -s tests
 ```
 
-Preview changes on an already configured server:
+## Not done yet
 
-```bash
-ansible-playbook -i inventory/hosts.yml playbooks/server.yml --check --diff
-```
-
-Check mode cannot complete a first setup: the admin account and required packages
-do not exist yet. After a successful real run, run it again to check that no
-configuration changes are needed. Package metadata may refresh when its cache expires.
-Installed packages are kept at their existing versions; this is not an upgrade playbook.
-
-## Inspect GitLab before patching
-
-The separate `playbooks/patch_gitlab.yml` playbook runs the `gitlab_patch` discovery
-role against APT-installed GitLab servers. This first stage reports what is installed
-and what needs review; it does not apply patches.
-
-Edit `inventory/gitlab.yml` with your existing GitLab server's address and SSH user.
-That user must already have sudo access. Optionally set `gitlab_patch_readiness_url`
-to `https://your-gitlab-host/-/readiness?all=1` to inspect HTTP readiness.
-
-```bash
-ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml --syntax-check
-ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml --check
-```
-
-Add `--ask-become-pass` if sudo requires a password. The normal run without `--check`
-also performs discovery only. Each host prints a `gitlab_patch_report` with installed
-versions, cached APT candidates, service status, migration status, disk space, and
-any diagnostic errors. No server needs to run the initial setup playbook first.
-
-Read the [role documentation](roles/gitlab_patch/README.md) for requirements and
-limitations. The report does not certify CVE remediation or authorize an upgrade.
-
-An explicit `gitlab_patch_action=upgrade` now validates the package/version request
-and its recorded advisory and upgrade-path references. Normal upgrade requests can
-refresh APT metadata; `--check` uses cached metadata only. Actual installation remains
-disabled until the backup, health checks, and upgrade tasks are implemented. See the
-role documentation for required inputs and the precheck report.
+Rootless Docker is only planned: [plan](docs/docker-rootless/PLAN.md),
+[tasks](docs/docker-rootless/TASKS.md). Today Docker runs as root.

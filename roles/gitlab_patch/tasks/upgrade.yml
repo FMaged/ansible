@@ -32,6 +32,10 @@
         that: not gitlab_patch_skip_reconfigure.stat.exists
         fail_msg: Remove skip-auto-reconfigure through the reviewed maintenance procedure before attempting this single-node upgrade.
 
+    - name: Record that package installation is being attempted
+      ansible.builtin.set_fact:
+        gitlab_patch_install_attempted: true
+
     - name: Install the exact package version through its normal upgrade hooks
       ansible.builtin.apt:
         name: "{{ gitlab_patch_package_name }}={{ gitlab_patch_target_version }}"

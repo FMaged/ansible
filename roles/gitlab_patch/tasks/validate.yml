@@ -8,6 +8,17 @@
 - name: Validate inputs required for upgrade
   when: gitlab_patch_action == 'upgrade'
   block:
+    - name: Validate verification limits before changing the server
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_verify_attempts is integer
+          - gitlab_patch_verify_attempts >= 1
+          - gitlab_patch_verify_attempts <= 60
+          - gitlab_patch_verify_delay is integer
+          - gitlab_patch_verify_delay >= 0
+          - gitlab_patch_verify_delay <= 60
+        fail_msg: Verification requires 1 to 60 attempts and a delay of 0 to 60 seconds.
+
     - name: Require the exact expected package version
       ansible.builtin.assert:
         that:

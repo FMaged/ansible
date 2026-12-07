@@ -1,7 +1,12 @@
 # GitLab security upgrade: Tasks
 
-Source: [PLAN.md](PLAN.md). Discovery already exists. These tasks extend the existing
-role. Completion and implementation notes are recorded below; complete tasks in order.
+Source: [PLAN.md](PLAN.md). These tasks extend the existing `gitlab_patch` role.
+Complete tasks in order. Notes record the state when each task was completed;
+earlier references to disabled installation describe the gates used during development.
+
+Current status: Stages 1–3 and T4.1 are complete. All 46 test methods, production lint,
+and both playbook syntax checks passed. T4.2 awaits a supplied disposable clone and
+SSH/sudo access; T4.3 follows that exercise. Live upgrade and recovery remain untested.
 
 ## Stage 1: Validate an upgrade request
 
@@ -124,7 +129,7 @@ Per the stage gate, installation stays disconnected from main.yml until T3.3;
 T3.2 adds post-upgrade verification first. Tests use a fake APT module; no packages
 were installed, and real package hooks remain for clone validation in T4.2.
 
-### [ ] T3.2: Verify the upgraded instance
+### [x] T3.2: Verify the upgraded instance
 **What:** Implement strict post-upgrade checks in `verify.yml`.
 **Why:** Installing a package is not sufficient evidence that GitLab is usable.
 **How:** Re-read the installed version and verify it matches the target. Check required
@@ -132,9 +137,19 @@ services, database migrations, background migrations, and HTTP readiness. Use bo
 waits and fail on unknown or unsuccessful results. Reuse this task file for reruns
 already at the target. A check-mode preview must not claim the target was installed
 or that post-upgrade verification passed.
-**Notes:** _(added after implementation)_
+**Notes:** Added verify.yml with fresh package-result checks, preserved edition,
+Debian target-version comparison, and reused strict health/migration/readiness probes
+with bounded attempts and delays. Reports reset on every invocation, retain safe
+failure details, and never claim verification under check mode. Verification-only
+reruns report changed=0. Tests caught and fixed stale host facts masking fresh
+package discovery; verification now reads the registered module result directly.
+All 28 existing regression tests passed; all seven new verification test methods
+passed after that fix. Production lint, both playbook syntax checks, and Ansible
+review pass. Tests use synthetic package/probe responses; no live GitLab verification
+was performed. Installation and verification remain disconnected until T3.3; clone
+validation remains T4.2. Existing unrelated root README changes are excluded.
 
-### [ ] T3.3: Connect the sequence and report failures
+### [x] T3.3: Connect the sequence and report failures
 **What:** Wire the complete action flow and extend the existing report.
 **Why:** Operators need to know whether to resume work or begin recovery.
 **How:** Route real upgrades through discovery, prechecks, backups, installation, and
@@ -143,21 +158,44 @@ versions, advisory references, backup artifacts, snapshot reference, and the fai
 step when applicable. Preserve a failed playbook exit status after reporting; do not
 automatically restore data or reopen access on failure. Document resuming writes/CI
 only after verification succeeds and the maintenance state to retain on failure.
-**Notes:** _(added after implementation)_
+**Notes:** Connected discovery, package/health/capacity prechecks, fresh backups,
+exact-version installation, and strict verification. Reports reset per invocation
+and retain starting/target/observed final versions, advisory/path/snapshot references,
+partial backup metadata, installation-attempted state, and the underlying failed
+task. Reporting is followed by an explicit fatal task on failure. At-target reruns
+skip APT, capacity checks, and backups; verification also rejects incomplete dpkg
+configuration. Check mode reports only a preview. Documented operator-controlled
+reopening after verification and retained maintenance on failure, including cases
+where an unreachable host or controller interruption prevents a final report.
+All 42 test methods pass, including seven connected-flow tests covering ordering,
+discovery, check mode, reruns, and failures across the sequence. Production lint,
+both playbook syntax checks, and the Stage 3 Ansible review pass. Tests use synthetic
+server responses; live upgrade and recovery remain T4.2/T4.3. Unrelated root README
+edits are excluded.
 
 ## Stage 4: Validate execution and recovery
 
 Outcome: automated checks pass, and upgrade, rerun, check-mode, and recovery behavior
 have been exercised on a disposable clone before use on the real GitLab instance.
 
-### [ ] T4.1: Check failure paths and Ansible validation
+### [x] T4.1: Check failure paths and Ansible validation
 **What:** Add focused tests for conditions that must block or fail an upgrade.
 **Why:** A failed backup or ambiguous health result must never allow a reported success.
 **How:** Cover missing inputs, unexpected versions, edition changes, downgrades,
 unavailable target packages, failed backups, stopped services, incomplete/unknown
 migrations, and failed readiness. Verify discovery performs no changes and at-target
 runs skip backups/installing packages. Run syntax checks and production `ansible-lint`.
-**Notes:** _(added after implementation)_
+**Notes:** Added 28 complete-role scenarios in four test methods. Stopped services,
+unfinished schema/background migrations, unknown migration output, and failed or
+ambiguous readiness must block backups and installation in normal and check mode.
+Post-installation failures retain recovery metadata and a failed exit status;
+unhealthy at-target reruns make no changes. Unexpected starting versions, edition
+changes, and downgrades stop before APT or backups. Existing tests cover missing
+inputs, unavailable packages, failed/invalid backups, read-only discovery, and
+successful verification-only reruns. All 46 test methods pass, as do production
+lint and both playbook syntax checks. Documented validation commands and coverage.
+No production role changes were needed. Tests use synthetic local server responses;
+live upgrade and restore evidence still require the clone exercises in T4.2/T4.3.
 
 ### [ ] T4.2: Exercise an upgrade and rerun on a clone
 **What:** Run one valid version transition on a disposable single-node GitLab clone.
@@ -167,7 +205,11 @@ and backups. Exercise check mode and confirm it changes no server configuration 
 APT metadata. Perform the real upgrade and verify version, health, and a repository
 read. Run again and require `changed=0`. Record versions, commands, and outcomes.
 This task requires a supplied test VM and SSH access; placeholders are not evidence.
-**Notes:** _(added after implementation)_
+**Notes:** Awaiting a supplied disposable GitLab clone and SSH/sudo access. The
+repository inventory still contains `gitlab.example.com` and empty upgrade inputs;
+no clone connection or version transition has been exercised. After discovery,
+record the reviewed target, readiness URL, maintenance/snapshot details, and a
+repository to read before running the preview, upgrade, and verification-only rerun.
 
 ### [ ] T4.3: Exercise recovery and finish the run instructions
 **What:** Test recovery on the clone and finalize the operator instructions.
@@ -177,4 +219,6 @@ backup, and configuration/secrets, following vendor guidance. Validate service h
 and representative repository data; record results and snapshot recovery boundaries.
 Document exact discovery, preview, upgrade, verification-only rerun, and recovery
 commands, including any external-storage recovery steps. Keep recovery operator-run.
-**Notes:** _(added after implementation)_
+**Notes:** Not started; depends on T4.2 and its recorded starting version, recovery
+artifacts, snapshot, and external-storage coverage. Existing run instructions describe
+the procedure but are not evidence of a successful restore.

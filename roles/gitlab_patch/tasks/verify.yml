@@ -1,0 +1,106 @@
+---
+- name: Reset the post-upgrade verification result
+  ansible.builtin.set_fact:
+    gitlab_patch_verify_report:
+      status: "{{ 'skipped_check_mode' if ansible_check_mode else 'in_progress' }}"
+      package: "{{ gitlab_patch_package_name }}"
+      target_version: "{{ gitlab_patch_target_version }}"
+      final_version: null
+
+- name: Explain the check-mode verification limitation
+  ansible.builtin.debug:
+    msg: Check-mode preview only; no target installation or post-upgrade verification is established.
+  when: ansible_check_mode
+
+- name: Verify the installed target and instance health
+  when: not ansible_check_mode
+  block:
+    - name: Require bounded verification settings
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_verify_attempts is integer
+          - gitlab_patch_verify_attempts >= 1
+          - gitlab_patch_verify_attempts <= 60
+          - gitlab_patch_verify_delay is integer
+          - gitlab_patch_verify_delay >= 0
+          - gitlab_patch_verify_delay <= 60
+        fail_msg: Verification requires 1 to 60 attempts and a delay of 0 to 60 seconds.
+
+    - name: Re-read installed packages after the upgrade
+      ansible.builtin.package_facts:
+        manager: apt
+      register: gitlab_patch_final_packages
+
+    - name: Require the original edition as the only installed GitLab package
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_package_name in ['gitlab-ce', 'gitlab-ee']
+          - >-
+            ['gitlab-ce', 'gitlab-ee'] | intersect(gitlab_patch_final_packages.ansible_facts.packages.keys() | list)
+            == [gitlab_patch_package_name]
+          - gitlab_patch_final_packages.ansible_facts.packages[gitlab_patch_package_name] | length == 1
+        fail_msg: Post-upgrade package discovery did not find exactly the original GitLab edition.
+
+    - name: Record the freshly observed final package version
+      ansible.builtin.set_fact:
+        gitlab_patch_verify_report: >-
+          {{ gitlab_patch_verify_report | combine({
+            'final_version': gitlab_patch_final_packages.ansible_facts.packages[gitlab_patch_package_name][0]['version']}) }}
+
+    - name: Compare the final package version with the reviewed target
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/dpkg
+          - --compare-versions
+          - "{{ gitlab_patch_verify_report.final_version }}"
+          - eq
+          - "{{ gitlab_patch_target_version }}"
+      register: gitlab_patch_final_version_comparison
+      changed_when: false
+      failed_when: false
+
+    - name: Require the reviewed target to be installed
+      ansible.builtin.assert:
+        that: gitlab_patch_final_version_comparison.rc | default(-1) == 0
+        fail_msg: The final installed GitLab version does not match the reviewed target.
+
+    - name: Read package configuration status
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/dpkg-query
+          - --show
+          - '--showformat=${db:Status-Status}\t${db:Status-Eflag}\n'
+          - "{{ gitlab_patch_package_name }}"
+      register: gitlab_patch_final_package_status
+      changed_when: false
+      failed_when: false
+
+    - name: Require completed package configuration without dpkg errors
+      ansible.builtin.assert:
+        that:
+          - gitlab_patch_final_package_status.rc | default(-1) == 0
+          - gitlab_patch_final_package_status.stdout | default('') == 'installed' ~ '\t' ~ 'ok'
+        fail_msg: GitLab package configuration is incomplete or has dpkg errors. Inspect the failed package hooks before retrying.
+
+    - name: Wait for healthy services and completed migrations
+      ansible.builtin.import_tasks: health.yml
+      vars:
+        gitlab_patch_health_attempts: "{{ gitlab_patch_verify_attempts }}"
+        gitlab_patch_health_delay: "{{ gitlab_patch_verify_delay }}"
+
+    - name: Record successful post-upgrade verification
+      ansible.builtin.set_fact:
+        gitlab_patch_verify_report: "{{ gitlab_patch_verify_report | combine({'status': 'verified'}) }}"
+
+  rescue:
+    - name: Record the failed verification step
+      ansible.builtin.set_fact:
+        gitlab_patch_verify_report: >-
+          {{ gitlab_patch_verify_report | combine({
+            'status': 'failed', 'failed_step': ansible_failed_task.name}) }}
+
+    - name: Keep verification failure fatal
+      ansible.builtin.fail:
+        msg: >-
+          GitLab post-upgrade verification failed at {{ gitlab_patch_verify_report.failed_step }}.
+          Keep maintenance controls in place; inspect protected server logs and the recovery record.

@@ -1,43 +1,84 @@
 ---
-- name: Initialize diagnostic observations
-  ansible.builtin.set_fact:
-    gitlab_patch_observations: {}
+- name: Assemble discovery observations
+  when: gitlab_patch_action == 'discover'
+  block:
+    - name: Initialize diagnostic observations
+      ansible.builtin.set_fact:
+        gitlab_patch_observations: {}
 
-- name: Record diagnostic output and errors
-  ansible.builtin.set_fact:
-    gitlab_patch_observations: >-
-      {{ gitlab_patch_observations | combine({item.item.name: {
-        'command_succeeded': (item.rc | default(-1) == 0),
-        'return_code': item.rc | default(-1),
-        'output': item.stdout_lines | default([]),
-        'error': item.stderr_lines | default([]),
-        'message': item.msg | default('')
-      }}) }}
-  loop: "{{ gitlab_patch_diagnostics.results }}"
-  loop_control:
-    label: "{{ item.item.name }}"
+    - name: Record diagnostic output and errors
+      ansible.builtin.set_fact:
+        gitlab_patch_observations: >-
+          {{ gitlab_patch_observations | combine({item.item.name: {
+            'command_succeeded': (item.rc | default(-1) == 0),
+            'return_code': item.rc | default(-1),
+            'output': item.stdout_lines | default([]),
+            'error': item.stderr_lines | default([]),
+            'message': item.msg | default('')
+          }}) }}
+      loop: "{{ gitlab_patch_diagnostics.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
 
-- name: Build the GitLab discovery report
-  ansible.builtin.set_fact:
-    gitlab_patch_report:
-      host: "{{ inventory_hostname }}"
-      os: "{{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
-      architecture: "{{ ansible_facts['architecture'] }}"
-      package: "{{ gitlab_patch_package_name }}"
-      installed_package_version: "{{ gitlab_patch_package_version }}"
-      installed_gitlab_release: "{{ gitlab_patch_release_version }}"
-      observations: "{{ gitlab_patch_observations }}"
-      readiness:
-        checked: "{{ gitlab_patch_readiness_url | length > 0 }}"
-        http_status: "{{ gitlab_patch_readiness.status | default(-1) }}"
-        message: "{{ gitlab_patch_readiness.msg | default('Not requested; configure gitlab_patch_readiness_url to enable.') }}"
-      assessment:
-        apt_metadata: Existing local cache only; freshness has not been verified.
-        security: CVE applicability and fixed versions have not been assessed.
-        migrations: Review the output; command success alone does not mean migrations are complete.
-        recovery: Backups and restore procedures have not been verified.
-        upgrade: No target release selected and no upgrade performed.
+    - name: Build the GitLab discovery report
+      ansible.builtin.set_fact:
+        gitlab_patch_report:
+          host: "{{ inventory_hostname }}"
+          os: "{{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+          architecture: "{{ ansible_facts['architecture'] }}"
+          package: "{{ gitlab_patch_package_name }}"
+          installed_package_version: "{{ gitlab_patch_package_version }}"
+          installed_gitlab_release: "{{ gitlab_patch_release_version }}"
+          observations: "{{ gitlab_patch_observations }}"
+          readiness:
+            checked: "{{ gitlab_patch_readiness_url | length > 0 }}"
+            http_status: "{{ gitlab_patch_readiness.status | default(-1) }}"
+            message: "{{ gitlab_patch_readiness.msg | default('Not requested; configure gitlab_patch_readiness_url to enable.') }}"
+          assessment:
+            apt_metadata: Existing local cache only; freshness has not been verified.
+            security: CVE applicability and fixed versions have not been assessed.
+            migrations: Review the output; command success alone does not mean migrations are complete.
+            recovery: Backups and restore procedures have not been verified.
+            upgrade: No target release selected and no upgrade performed.
 
-- name: Show the GitLab discovery report
-  ansible.builtin.debug:
-    var: gitlab_patch_report
+    - name: Show the GitLab discovery report
+      ansible.builtin.debug:
+        var: gitlab_patch_report
+
+- name: Assemble the upgrade outcome without raw command output
+  when: gitlab_patch_action == 'upgrade'
+  block:
+    - name: Build the GitLab upgrade report
+      ansible.builtin.set_fact:
+        gitlab_patch_report:
+          host: "{{ inventory_hostname }}"
+          action: upgrade
+          status: "{{ gitlab_patch_run_status }}"
+          check_mode: "{{ ansible_check_mode }}"
+          package: "{{ gitlab_patch_package_name }}"
+          starting_version: "{{ gitlab_patch_package_version }}"
+          expected_version: "{{ gitlab_patch_expected_version }}"
+          target_version: "{{ gitlab_patch_target_version }}"
+          final_version: "{{ gitlab_patch_verify_report.final_version }}"
+          verification_only: "{{ gitlab_patch_verification_only }}"
+          installation_attempted: "{{ gitlab_patch_install_attempted }}"
+          failed_step: "{{ gitlab_patch_failed_step }}"
+          advisory_urls: "{{ gitlab_patch_advisory_urls }}"
+          upgrade_path_url: "{{ gitlab_patch_upgrade_path_url }}"
+          reviewed_upgrade_path: "{{ gitlab_patch_upgrade_path }}"
+          snapshot_reference: "{{ gitlab_patch_snapshot_reference }}"
+          prechecks: "{{ gitlab_patch_precheck_report }}"
+          backups: "{{ gitlab_patch_backup_report }}"
+          verification: "{{ gitlab_patch_verify_report }}"
+          maintenance: >-
+            {{ 'Verification succeeded. Complete operator repository and controlled write/CI checks before resuming access and jobs.'
+               if gitlab_patch_run_status == 'verified' else
+               'Keep writes and CI paused. Preview or failure does not authorize reopening access.' }}
+          recovery: No automatic restore or reopening of access was performed. Use the recorded operator recovery procedure on failure.
+          limitation: >-
+            A null final_version means it was not observed by post-upgrade verification; installation may have partially changed the server.
+            Verification-only runs do not retrieve earlier backup records. Retain the original recovery.json and off-host recovery references.
+
+    - name: Show the GitLab upgrade report
+      ansible.builtin.debug:
+        var: gitlab_patch_report

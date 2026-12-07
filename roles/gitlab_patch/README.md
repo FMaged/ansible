@@ -1,332 +1,104 @@
-# GitLab discovery and upgrade preparation
+# gitlab_patch
 
-Inspect an existing GitLab CE or EE Linux package installation on Debian or Ubuntu.
-The `gitlab_patch` role implements discovery, upgrade prechecks, and fresh backups.
-An explicit `upgrade` action validates prerequisites and creates backups in a real
-run, then fails with an unavailable-action message. Package installation is implemented
-in a separate task file but remains disconnected until Stage 3 is complete; final
-verification is not implemented yet. Under `--check`, it skips backups and also stops.
-A normal upgrade request may refresh APT metadata. The role requires gathered facts,
-root access through `become`, and `python3-apt` on the server for package facts.
-It installs no dependencies.
+Inspects or upgrades one GitLab server (CE or EE, installed with APT, single node).
 
-## Input
+**Not yet tried on a real server.** The tests use fake responses. Try an upgrade and
+a restore on a copy of your server before using it on production.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `gitlab_patch_action` | `discover` | `discover` inspects the server; `upgrade` validates the request, may refresh APT metadata, creates backups in a real run, and currently stops before installing packages. |
-| `gitlab_patch_expected_version` | Unset | Required for upgrade: exact installed stable APT package version, including `-ce.0` or `-ee.0`. |
-| `gitlab_patch_target_version` | Unset | Required for upgrade: exact selected stable APT package version, including the edition suffix. |
-| `gitlab_patch_advisory_urls` | Unset | Required for upgrade: nonempty list of vendor advisory HTTPS URLs reviewed for the target. |
-| `gitlab_patch_upgrade_path_url` | Unset | Required for upgrade: HTTPS reference used to review the path, such as GitLab's upgrade-path documentation/tool. |
-| `gitlab_patch_upgrade_path` | Unset | Required for upgrade: ordered list of exact APT package versions, including the starting release and required stops. |
-| `gitlab_patch_snapshot_reference` | Unset | Required for upgrade: your existing VM snapshot reference. |
-| `gitlab_patch_readiness_url` | Empty string | Optional full URL such as `https://gitlab.example.com/-/readiness?all=1`. An empty value skips HTTP checks. |
+## Discover (default)
 
-Discovery does not require upgrade inputs. `inventory/gitlab.yml` leaves them empty
-until actual deployment values are known. Unknown actions are rejected. Upgrade
-requests reject empty values, common placeholders, and versions such as `latest`,
-wildcards, or version numbers without an edition suffix. Version inputs use the stable
-package format `[epoch:]major.minor.patch-ce.revision` or `-ee.revision`.
+Reports versions, services, migrations and disk space. It installs nothing.
 
-For upgrade, the readiness URL must be a real HTTP/HTTPS `/-/readiness` endpoint
-(a GitLab subpath and `?all=1` are supported). Credentials, tokens, fragments, and
-reserved example hostnames are rejected. Snapshot existence and server readiness
-are not verified by input validation.
+Set the address and SSH user in `inventory/gitlab.yml`, then run:
 
-## Package prechecks
+```bash
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml
+```
 
-The upgrade action reads the installed package and checks the expected and target
-versions with `dpkg --compare-versions`. It rejects downgrades, edition changes, and
-starting versions that match neither the expected version nor the target. The reviewed
-path must ascend using Debian version ordering. Expected and target must be adjacent
-in that path, or equal and present in it for a verification-only request.
+Add `--ask-become-pass` if sudo needs a password. A successful run means the
+information was collected, not that GitLab is healthy.
 
-Record every required stop in `gitlab_patch_upgrade_path` after reviewing the vendor
-upgrade notes for the actual instance. The role checks consistency with that supplied
-path; it does not fetch advisory pages, calculate missing stops, certify CVE coverage,
-or determine whether a vendor's conditional upgrade requirement applies. The URLs
-record the operator's review and are not independently verified evidence of it.
+## Upgrade
 
-When an installation is needed, a normal run refreshes APT metadata and checks the
-exact target against binary `apt-cache madison` entries for the installed edition.
-Source-only entries do not establish that an installable package exists. It uses the existing
-repository configuration and does not add sources or alter package trust settings.
-`--check` reads existing metadata without refreshing it and labels availability as
-unverified for a real upgrade; missing cached versions fail the preview. Dependency
-auto-installation is disabled for the metadata refresh.
+One run performs one upgrade step:
 
-If the target is already installed, the result selects `verify_only` and skips all
-APT operations, even when the target has disappeared from repository metadata. Both
-paths run health and migration checks; verification-only skips capacity checks
-and backup creation. Final post-upgrade verification remains pending, so both paths
-still fail at the installation guard. Successful prechecks do not authorize reopening
-service. Reports are exposed as `gitlab_patch_precheck_report` and
-`gitlab_patch_backup_report`.
+1. Check the inputs and versions.
+2. Check services, migrations, readiness and disk space.
+3. Back up the application and the configuration.
+4. Install the exact target package.
+5. Verify the version, services, migrations and readiness.
+6. Print a report.
 
-The readiness request runs from the GitLab server. Its address must be allowed by
-GitLab's monitoring endpoint configuration. TLS certificates are verified; use a
-trusted certificate. Redirects are not followed, so a login redirect is not reported
-as HTTP 200. Provide a URL without credentials or tokens.
+If the target is already installed, it only verifies.
 
-## Collected information
+### Before you run it (by hand)
 
-Upgrade prechecks additionally require running services (including `puma`, `sidekiq`,
-`gitaly`, and `gitlab-workhorse` by default), structured readiness with `all=1`, and
-completed schema and batched background migrations in every configured Rails database.
-The read-only Rails probe uses the installed version's migration context and status
-enum. Missing APIs/tables or unrecognized results block the run; they never count as
-completed migrations. Commands have timeouts. Raw Rails and HTTP output is suppressed.
-Local versus external database/Gitaly endpoints and configured object stores are
-reported without connection credentials. Local endpoints do not prove that mounted
-volumes are covered by the VM snapshot; recovery coverage still needs operator review.
+- Read GitLab's security advisories and
+  [upgrade path](https://docs.gitlab.com/update/upgrade_paths/). Pick the target.
+- Pause runners, schedules and backup jobs. Block user HTTP and Git access, but keep
+  your SSH access and leave GitLab's services running.
+- Take a VM snapshot.
+- Make sure anything outside the VM (database, object storage) has its own backup.
+- Create the configuration backup directory:
+  `sudo install -d -m 700 /var/backups/gitlab-configuration`
 
-Set `gitlab_patch_space_budgets` to a mapping of absolute paths to positive free-byte
-budgets. Include `/opt/gitlab`, `/var/opt/gitlab`, `/var/log/gitlab`, `/var/cache/apt`,
-the application's configured backup path, and `gitlab_patch_config_backup_directory`
-(default `/var/backups/gitlab-configuration`). Create backup directories beforehand.
-Budgets on the same filesystem are added, so space cannot be counted twice. Size the
-backup budgets for the actual data, temporary backup files, and package hooks; no
-universal default can establish enough space. At-target verification skips this gate.
+### Inputs
 
-- Operating system, architecture, GitLab edition, and installed package version.
-- APT policy and repository versions from existing local metadata.
-- GitLab service status and installed bundled Ruby version.
-- Database migration status and background migration status.
-- Free disk space for `/`, `/var/opt/gitlab`, and `/var/log/gitlab`.
-- Optional HTTP readiness status.
+Save these in `upgrade-inputs.yml`. Replace every value; the versions only show the format.
 
-Results are printed and exposed as the host fact `gitlab_patch_report`. Failed
-diagnostic commands retain their return code, output, and error message. A successful
-playbook run means collection completed, not that the instance is healthy, patched,
-backed up, or ready to upgrade. Empty or failed observations require investigation.
+```yaml
+gitlab_patch_expected_version: "18.5.1-ce.0"   # installed now
+gitlab_patch_target_version: "18.5.2-ce.0"
+gitlab_patch_upgrade_path: ["18.5.1-ce.0", "18.5.2-ce.0"]   # include required stops
+gitlab_patch_upgrade_path_url: "https://docs.gitlab.com/update/upgrade_paths/"
+gitlab_patch_advisory_urls: ["https://..."]
+gitlab_patch_snapshot_reference: "your-snapshot-id"
+gitlab_patch_readiness_url: "https://your-gitlab/-/readiness?all=1"
+gitlab_patch_space_budgets:   # free bytes needed; size these for your data
+  /opt/gitlab: 5000000000
+  /var/opt/gitlab: 5000000000
+  /var/log/gitlab: 1000000000
+  /var/cache/apt: 3000000000
+  /var/opt/gitlab/backups: 20000000000   # your GitLab backup path
+  /var/backups/gitlab-configuration: 100000000
+```
 
-The background migration task uses `list` on GitLab 18.9 and later and `status` on
-earlier versions. Versions before 18.5 may lack both commands; the report records
-that error. Check those migrations with the version-appropriate Admin UI or vendor
-instructions. Database migration output also needs review for entries marked `down`.
+Optional: `gitlab_patch_config_backup_directory`, `gitlab_patch_required_services`,
+`gitlab_patch_verify_attempts` (6) and `gitlab_patch_verify_delay` (10 seconds).
 
-## Scope
+### Run
 
-The default `discover` action issues diagnostic commands only and does not refresh
-APT metadata. The `upgrade` action can refresh metadata as described above. A real
-upgrade request also creates backups after successful prechecks. Neither
-action installs packages, restarts services, reconfigures GitLab, or executes migrations
-in the current implementation.
-Normal SSH, sudo, HTTP, and application logging may still occur during inspection.
-Read-only commands also execute under `--check`, so check mode produces a report.
+Preview first, then upgrade:
 
-Use this first on a single-node Linux package installation. Multi-node and Geo
-deployments need topology-specific checks and upgrade sequencing. These results
-cover only the selected host, not every component of a distributed installation.
+```bash
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml -e @upgrade-inputs.yml -e gitlab_patch_action=upgrade --check
+ansible-playbook -i inventory/gitlab.yml playbooks/patch_gitlab.yml -e @upgrade-inputs.yml -e gitlab_patch_action=upgrade
+```
 
-An APT candidate is not an approved upgrade target or proof of a CVE fix. Next, review
-current vendor advisories, choose a fixed release, check required upgrade stops and
-background migrations, and establish backups and recovery before implementing updates.
+The preview makes no backups and installs nothing.
 
-## Exact package installation (not yet connected)
+### After
 
-`tasks/upgrade.yml` installs `gitlab-ce` or `gitlab-ee` at the exact reviewed APT
-version. The public playbook does not call it yet: Stage 3 must finish verification
-and failure reporting before package changes are enabled. Do not invoke the task
-file directly to bypass that guard.
+- `verified`: check a repository and a CI job, then reopen access.
+- `failed`: keep access blocked and look at `failed_step` in the report.
 
-The task requires matching package-precheck and completed-backup records, including
-both application and configuration artifacts. Check mode and verification-only runs
-skip the entire installation block. It uses `ansible.builtin.apt` with an exact
-`package=version`, `state: present`, and `only_upgrade: true`; it does not request a
-system-wide upgrade, refresh metadata again, install recommendations, or install
-Ansible's module dependencies. APT resolves required dependencies normally. Package
-removal, downgrades, held-package changes, and unauthenticated packages are refused.
-There is no reboot task or forced service restart.
+The role never restores or rolls back. To recover, use the VM snapshot, or
+[restore the backup](https://docs.gitlab.com/administration/backup_restore/restore_gitlab/)
+onto the same GitLab version and edition. Installing the old package alone does not
+undo database changes.
 
-GitLab's normal package hooks own reconfiguration, service changes, and migrations;
-the role neither suppresses them nor separately runs migrations. The task refuses
-`/etc/gitlab/skip-auto-reconfigure`. Keep automatic migrations enabled in the site's
-GitLab configuration for this single-node procedure. Existing automatic-backup
-behavior is left intact, so capacity budgets must include package-hook backups too.
-See [GitLab's Linux package upgrade procedure](https://docs.gitlab.com/update/package/).
-Package output is hidden because hooks may print sensitive configuration details.
-APT failure remains a failed run; successful package installation alone does not
-establish service readiness. Strict post-upgrade verification is T3.2.
+Backups stay on the server, so copy them elsewhere. Each configuration backup folder
+also has a `recovery.json` listing what was made. Old backups are not cleaned up.
 
-## Fresh backup behavior
+## Workarounds
 
-After successful upgrade prechecks, `backup.yml` creates application and configuration
-backups. It skips all backup filesystem operations and commands under `--check` or
-when the target is already installed. A real request that still needs an upgrade
-creates a new recovery point each time; old artifacts are retained.
-
-Prepare the configuration destination as an existing root-owned directory with mode
-`0700`. Its resolved path must be separate from the application backup directory,
-with neither nested inside the other. Each run allocates a private `gitlab-patch-*`
-subdirectory and uses that unique name as the application's `BACKUP` identifier.
-It refuses an existing application filename, invokes `gitlab-backup create`, and
-requires the exact resulting file to be fresh, nonempty, regular, and mode `0600`.
-GitLab's custom backup IDs disable its normal age-based cleanup; manage retention
-separately after preserving the required recovery points. See [backup filename
-options](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/#backup-filename).
-
-The configuration command writes into the new private directory. Exactly one fresh,
-nonempty, root-owned `0600` tar archive must result. Command output is suppressed to
-protect sensitive data. A failure aborts the run and preserves existing artifacts;
-`gitlab_patch_backup_report` retains the failed task name and any application metadata
-already verified. Do not run concurrent upgrades or backup jobs against this instance.
-Keep writes paused using the maintenance procedure below.
-
-On success, the report records artifact IDs, paths, sizes, modification times as Unix
-seconds, starting package/version/edition, advisory/path references, and the operator's
-snapshot reference. A root-only `recovery.json` in the run's configuration directory
-persists that record. Protect and copy these artifacts off-host before installation
-is enabled. The record identifies the old package; it does not download or retain a
-package binary. Backup command success and file checks do not prove archive contents,
-external-storage coverage, or a tested restore; T4.2/T4.3 still require clone evidence.
-
-## Maintenance and recovery prerequisites
-
-This is the operator procedure for the planned upgrade flow. Installation remains
-disconnected and post-upgrade verification is unimplemented; the current `upgrade` action
-deliberately fails after prechecks and backup preparation. Do not interpret that failure
-as a completed upgrade. Validate the full procedure on a disposable clone in T4.2
-and T4.3 before using the completed flow on production.
-
-### Prepare the maintenance record
-
-Keep a restricted change record outside this repository. Fill in actual values
-before the window; references may identify secure records but must not contain
-passwords, tokens, or backup contents.
-
-| Record | Required details |
+| Problem | What the role does |
 | --- | --- |
-| Scope and ownership | Host, operator, window, recovery decision deadline, and who can restore the VM and external dependencies. |
-| Reviewed step | Starting package name/version/architecture, exact target, advisory URLs, and required upgrade stops; populate the corresponding role inputs. Retain access to the matching old package. |
-| Access controls | Every write entry point, its block/resume commands, runner and integration owners, and evidence that the blocks work. |
-| Snapshot | Hypervisor/VM ID, snapshot ID and UTC creation time, included disks, excluded mounts, consistency method, retention, and restore instructions. Set `gitlab_patch_snapshot_reference` to this identifier. |
-| Recovery artifacts | Exact application and configuration archive paths/IDs, sizes, UTC timestamps, starting version/edition, protected off-host copies, and external backup references. Fill these in as artifacts are created. |
-| Recovery procedure | Version-specific vendor instructions, local commands and access requirements, dependency restore order, validation steps, and last clone restore result. |
-
-### Pause work and establish the recovery point
-
-1. Run discovery and review the actual deployment, migration state, storage mounts,
-   and backup configuration. Resolve unknown health results and complete required
-   migrations before the window. Prepare the backup directories and capacity budgets
-   described above, including temporary files and recovery space.
-2. Notify users. Pause all runners serving the instance so they accept no new jobs;
-   allow active jobs and artifact uploads to finish, or explicitly cancel them and
-   confirm their processes have stopped. Suspend pipeline schedules and external
-   automation that creates work, including API clients, webhooks, repository mirrors,
-   incoming email, and deployment/registry writers. Pause scheduled backup jobs
-   (cron, timers, and external automation) and exclude concurrent operator runs;
-   GitLab backups share a staging directory even when archive IDs differ. Record
-   each resume operation.
-3. Block client HTTP/HTTPS at the proxy or firewall, including UI, API, Git over
-   HTTPS, registry and any alternate listeners. Close direct-to-host bypasses and
-   existing write sessions. Block Git over SSH on every configured listener while
-   preserving the management account and controller access. If Git and Ansible
-   share port 22, use a tested account-aware control or restricted management route;
-   a blanket SSH block would also prevent Ansible and recovery access.
-4. Test the blocks from representative client and runner networks, including direct
-   host addresses. Preserve SSH/sudo for Ansible, the server's readiness probe route,
-   package repository access, and the internal database, Redis and Gitaly connections.
-   A maintenance banner alone does not establish that writes are blocked.
-5. Drain outstanding application/background work and address scheduled internal
-   writers using the installed release's supported procedure. The role requires
-   Puma, Sidekiq, Gitaly and Workhorse running, plus healthy dependencies. Stopping
-   all GitLab services is incompatible with its prechecks. If the site's quiescence
-   procedure cannot satisfy these checks, stop here and resolve that conflict on the
-   clone; do not weaken service or migration checks to proceed.
-6. With writes paused, create the operator-managed consistent VM snapshot. If the
-   snapshot procedure requires shutdown or filesystem quiescing, complete it and
-   return required services to health behind the access blocks before Ansible runs.
-   Coordinate external recovery points over the same paused-write interval. Record
-   which volumes and dependencies the snapshot actually covers.
-7. Keep access blocks and producer pauses in place through prechecks, fresh backups,
-   installation and verification. A check-mode preview creates no recovery artifacts.
-   Repeat this preparation with a fresh recovery point for each required upgrade step.
-
-### Backup locations and coverage
-
-The application archive uses the installation's configured
-`gitlab_rails['backup_path']`, normally `/var/opt/gitlab/backups`; confirm the effective
-path rather than assuming the default. Record the archive produced by this run, not
-an arbitrary newest file. Review any configured exclusions. Linux package application
-backups omit object storage, Redis/Sidekiq jobs, configuration, and system keys/hooks;
-inventory these separately. See [application backup coverage](https://docs.gitlab.com/administration/backup_restore/backup_gitlab/).
-
-Use `gitlab_patch_config_backup_directory` (default
-`/var/backups/gitlab-configuration`) as the separate protected destination for the
-configuration backup. GitLab's `gitlab-ctl backup-etc --backup-path DIRECTORY`
-backs up `/etc/gitlab`, including `gitlab.rb` and `gitlab-secrets.json`; its own default
-destination is `/etc/gitlab/config_backup`. Preserve root-only access and keep secrets
-separate from application archives in off-host storage too. Inventory TLS certificates,
-SSH host keys, hooks, and other required files outside `/etc/gitlab` separately.
-See [configuration backup guidance](https://docs.gitlab.com/omnibus/settings/backups/).
-
-For each external PostgreSQL database, object-storage bucket, repository storage,
-registry store, or mounted volume, record its owner, backup mechanism, artifact ID,
-timestamp, restore commands, and consistency relationship to the application archive.
-Verify whether the application backup covers each configured database and repository;
-an external endpoint is neither proof of coverage nor proof of exclusion. Arrange
-separate recovery for anything omitted. Confirm off-host copies remain accessible
-after losing or reverting the VM. Unknown coverage blocks the upgrade.
-
-### Recovery and reopening access
-
-On any failure, retain the maintenance controls and capture the failed step and
-available artifact references. The operator decides whether to investigate or recover
-before the recorded deadline. The role neither restores data nor reopens access.
-
-For snapshot recovery, follow the recorded hypervisor procedure and restore external
-data to the coordinated recovery point; reverting the VM alone cannot revert external
-databases or buckets. Keep the recovered host isolated from clients and job producers
-until validation finishes.
-
-For archive recovery, prepare a working installation of the exact backup version and
-CE/EE edition, restore its configuration/secrets, and follow the release-appropriate
-service-stop, application restore, and reconfigure sequence. Restore external data
-according to the recorded dependency order. See [GitLab restore prerequisites and
-procedure](https://docs.gitlab.com/administration/backup_restore/restore_gitlab/).
-Installing the old package alone does not undo database migrations; use the matching
-backup and [package rollback instructions](https://docs.gitlab.com/update/package/downgrade/).
-
-Before reopening after an upgrade or recovery, verify the intended package version,
-required services, readiness, schema/background migrations, and representative
-repository reads. Perform controlled application write/CI checks under operator-only
-access and record their outcomes. Confirm restored encrypted data is usable after
-recovery. Then remove the recorded access blocks, restore integrations/schedules,
-and unpause runners in a controlled order. Monitor the resumed workload. Backup
-creation and healthy prechecks alone do not demonstrate a successful restore.
-
-### What Ansible can establish
-
-| Evidence | Current responsibility |
-| --- | --- |
-| Package/version/path consistency, service status, structured readiness, migration state, free-space budgets | Automated prechecks; results describe the selected host at check time. |
-| Advisory applicability, complete upgrade path, paused jobs/writes, snapshot existence/consistency, external coverage, usable old package, and tested recovery | Operator attestations recorded outside Ansible; input validation does not prove them. |
-| Fresh identifiable archives | Backup command results, exact application filename, and a dedicated configuration directory are checked; this does not establish restorability. |
-| Installation/post-upgrade results | Exact-package task implemented but disconnected pending Stage 3 completion; post-upgrade verification remains pending. |
-| Restore success and permission to resume service | Operator validation, including the clone recovery exercise; never implied by a snapshot reference or successful backup command. |
-
-## Local validation tests
-
-From the repository root, run `python3 -m unittest discover -s tests -v`.
-The tests use local Ansible runs with synthetic inputs. They verify rejected inputs,
-default discovery routing, Debian version ordering, recorded upgrade stops, cached
-package availability, and verification-only selection. Repository queries use a fake
-`apt-cache`; version comparisons use the real read-only `dpkg` command. Normal-mode
-precheck tests run only when the target is already installed, so they skip APT entirely.
-Backup tests run the actual task file with isolated fake GitLab executables and
-current-user ownership checks, covering artifact identity, failures, private output,
-and skipped execution. Tests do not connect to GitLab, refresh real APT metadata,
-or install packages. Installation tests substitute a local fake APT module to check
-exact arguments, prerequisite gates, skipped runs, and failure propagation; they do
-not exercise real package hooks. Versions in the fixtures are examples, not a recommended
-upgrade target.
-
-## References
-
-- [GitLab service status](https://docs.gitlab.com/omnibus/maintenance/)
-- [Database migration status](https://docs.gitlab.com/administration/raketasks/maintenance/)
-- [Background migration checks](https://docs.gitlab.com/update/background_migrations/)
-- [Readiness checks](https://docs.gitlab.com/administration/monitoring/health_check/)
-- [Upgrade paths](https://docs.gitlab.com/update/upgrade_paths/)
+| Ansible 2.19 can print a failed APT message even with `no_log` | Does not let the APT task fail itself; a following check fails with a safe message. |
+| Cached package facts can hide the new version | Reads the result of a fresh `package_facts` call after installing. |
+| The background migration command was renamed | Discovery uses `list` on 18.9+ and `status` before. Below 18.5, check in the Admin area. |
+| Command output alone cannot prove migrations finished | The upgrade asks Rails directly (`files/health.rb`). An unknown answer counts as failure. |
+| The newest backup file may not be from this run | Gives each backup a unique name and checks that exact file. |
+| Two paths on one disk could count the same free space twice | Adds up the budgets per filesystem. |
+| A failure could end the run without a report | Prints the report first, then fails the run. |
+| Services need time after an upgrade | Retries the checks a limited number of times. |
